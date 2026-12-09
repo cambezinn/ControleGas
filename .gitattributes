@@ -1,0 +1,20 @@
+# Normaliza as quebras de linha: o Git guarda tudo como LF no repositório
+# e converte para o padrão do seu sistema ao fazer checkout.
+* text=auto
+
+# Scripts que precisam de quebra de linha específica
+*.sh      text eol=lf
+mvnw      text eol=lf
+*.cmd     text eol=crlf
+*.bat     text eol=crlf
+
+# Arquivos binários (nunca converter)
+*.jar     binary
+*.ico     binary
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.webp    binary
+*.woff    binary
+*.woff2   binary

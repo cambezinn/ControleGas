@@ -1,0 +1,398 @@
+<script setup>
+import { computed, ref } from 'vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { useOperationsStore, protocolR, protocolD, STATUS } from '@/stores/operations'
+import { useUiStore } from '@/stores/ui'
+import { formatDateTime } from '@/utils/format'
+import { abrirComprovante } from '@/utils/pdf'
+import AppIcon from '@/components/AppIcon.vue'
+import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import LinesTable from '@/components/LinesTable.vue'
+
+const route = useRoute()
+const router = useRouter()
+const store = useOperationsStore()
+const ui = useUiStore()
+
+const op = computed(() => store.getByNumber(route.params.numero))
+const waiting = computed(() => op.value?.status === 'aguardando')
+const confirmDelete = ref(false)
+const printing = ref(null) // 'R' | 'D' enquanto gera
+
+// Abre de novo o comprovante salvo: mesmo protocolo, mesmos dados, nenhum documento novo.
+async function comprovante(kind) {
+  printing.value = kind
+  try {
+    await abrirComprovante(op.value, kind)
+  } catch (e) {
+    console.error(e)
+    ui.notify('Não foi possível gerar o PDF.', 'error')
+  } finally {
+    printing.value = null
+  }
+}
+
+function excluir() {
+  const number = op.value.number
+  confirmDelete.value = false
+  if (store.remove(number)) {
+    ui.notify(`Operação ${protocolR(number)} excluída.`)
+    router.replace({ name: 'operacoes' })
+  }
+}
+
+// Etapas exibidas lado a lado (computador) ou uma abaixo da outra (celular).
+const stages = computed(() => {
+  const o = op.value
+  if (!o) return []
+  return [
+    {
+      kind: 'R',
+      title: 'Retirada',
+      subtitle: 'Cilindros vazios recolhidos',
+      protocol: protocolR(o.number),
+      data: o.pickup,
+      dateLabel: 'Data da retirada',
+      notesLabel: 'Observação',
+    },
+    {
+      kind: 'D',
+      title: 'Entrega',
+      subtitle: 'Cilindros cheios devolvidos',
+      protocol: protocolD(o.number),
+      data: o.delivery,
+      dateLabel: 'Data da entrega',
+      notesLabel: 'Observação da entrega',
+    },
+  ]
+})
+</script>
+
+<template>
+  <div class="page">
+    <RouterLink :to="{ name: 'operacoes' }" class="back">
+      <AppIcon name="back" />
+      <span>Operações</span>
+    </RouterLink>
+
+    <div v-if="!op" class="card not-found">
+      <h1>Operação não encontrada</h1>
+      <p class="muted">A operação nº {{ route.params.numero }} não existe ou foi removida.</p>
+      <RouterLink :to="{ name: 'operacoes' }" class="btn btn-primary">Voltar para a lista</RouterLink>
+    </div>
+
+    <template v-else>
+      <header class="page-header">
+        <div>
+          <p class="eyebrow">Operação</p>
+          <h1>{{ op.clientName }}</h1>
+          <p v-if="op.address">{{ op.address }}</p>
+        </div>
+        <span class="badge badge-lg" :class="`badge-${op.status}`">{{ STATUS[op.status] }}</span>
+      </header>
+
+      <!-- Linha do tempo: R → D -->
+      <ol class="steps" aria-label="Etapas da operação">
+        <li class="done"><span>1</span> Retirada <strong>{{ protocolR(op.number) }}</strong></li>
+        <li :class="{ done: !waiting, current: waiting }">
+          <span>2</span> Entrega
+          <strong>{{ waiting ? 'pendente' : protocolD(op.number) }}</strong>
+        </li>
+      </ol>
+
+      <div class="stages">
+        <section v-for="s in stages" :key="s.kind" class="card stage" :class="{ pending: !s.data }">
+          <header class="stage-head">
+            <div>
+              <h2>{{ s.title }}</h2>
+              <p class="muted">{{ s.subtitle }}</p>
+            </div>
+            <span class="protocol" :class="{ 'protocol-d': s.kind === 'D' }">{{ s.protocol }}</span>
+          </header>
+
+          <!-- Entrega ainda não registrada -->
+          <div v-if="!s.data" class="pending-body">
+            <AppIcon name="cylinder" />
+            <p>
+              <strong>Aguardando entrega dos cilindros cheios.</strong><br />
+              <span class="muted">Ao registrar, o comprovante {{ s.protocol }} é gerado e a operação é concluída.</span>
+            </p>
+            <RouterLink :to="{ name: 'entrega-registrar', params: { numero: op.number } }" class="btn btn-success">
+              <AppIcon name="check" /><span>Registrar entrega</span>
+            </RouterLink>
+          </div>
+
+          <template v-else>
+            <dl class="meta">
+              <div>
+                <dt>{{ s.dateLabel }}</dt>
+                <dd>{{ formatDateTime(s.data.at) }}</dd>
+              </div>
+              <div v-if="s.data.by">
+                <dt>Registrado por</dt>
+                <dd>{{ s.data.by }}</dd>
+              </div>
+            </dl>
+
+            <LinesTable :lines="s.data.lines" />
+
+            <div class="block">
+              <span class="label">{{ s.notesLabel }}</span>
+              <p :class="{ muted: !s.data.notes }">{{ s.data.notes || 'Nenhuma observação.' }}</p>
+            </div>
+
+            <div class="block">
+              <span class="label">Assinatura do cliente</span>
+              <img v-if="s.data.signature" :src="s.data.signature" alt="Assinatura do cliente" class="signature" />
+              <p v-else class="muted">Não coletada no aparelho. O comprovante sai com a linha para assinar à mão.</p>
+            </div>
+
+            <div class="stage-actions">
+              <button type="button" class="btn btn-outline" :disabled="printing === s.kind" @click="comprovante(s.kind)">
+                <AppIcon name="print" />
+                <span>{{ printing === s.kind ? 'Gerando…' : `Comprovante ${s.kind}` }}</span>
+              </button>
+              <template v-if="s.kind === 'R' && waiting">
+                <RouterLink :to="{ name: 'retirada-editar', params: { numero: op.number } }" class="btn btn-ghost">
+                  <AppIcon name="edit" /><span>Editar</span>
+                </RouterLink>
+                <button type="button" class="btn btn-danger-outline push" @click="confirmDelete = true">
+                  <AppIcon name="trash" /><span>Excluir</span>
+                </button>
+              </template>
+            </div>
+          </template>
+        </section>
+      </div>
+    </template>
+
+    <ConfirmDialog
+      v-if="confirmDelete"
+      title="Excluir operação?"
+      :message="`A retirada ${protocolR(op.number)} de ${op.clientName} será removida. O número ${protocolR(op.number)} não será reaproveitado. Essa ação não pode ser desfeita.`"
+      confirm-label="Excluir"
+      variant="danger"
+      @confirm="excluir"
+      @cancel="confirmDelete = false"
+    />
+  </div>
+</template>
+
+<style scoped>
+.page {
+  max-width: 1080px;
+}
+
+.page-header h1 {
+  font-size: 1.5rem;
+}
+
+.badge-lg {
+  padding: 6px 14px;
+  font-size: 0.9rem;
+}
+
+/* ---------- Etapas ---------- */
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 28px;
+  margin: 0 0 18px;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.steps li + li::before {
+  content: '';
+  width: 28px;
+  height: 2px;
+  margin-right: 4px;
+  background: var(--border-strong);
+}
+
+.steps span {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  font-size: 0.8rem;
+}
+
+.steps .done span {
+  border-color: var(--success);
+  background: var(--success);
+  color: #fff;
+}
+
+.steps .current span {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+.steps strong {
+  color: var(--navy-900);
+  font-variant-numeric: tabular-nums;
+}
+
+.steps .current strong {
+  color: var(--warning);
+  font-weight: 600;
+}
+
+/* ---------- Cartões das etapas ---------- */
+.stages {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+.stage {
+  display: grid;
+  gap: 18px;
+  padding: 22px 24px 24px;
+}
+
+.stage.pending {
+  border-style: dashed;
+  background: var(--navy-50);
+  box-shadow: none;
+}
+
+.stage-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stage-head h2 {
+  font-size: 1.15rem;
+}
+
+.stage-head p {
+  margin: 2px 0 0;
+  font-size: 0.9rem;
+}
+
+.stage-head .protocol {
+  padding: 4px 12px;
+  font-size: 0.95rem;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 32px;
+  margin: 0;
+}
+
+.meta dt,
+.block .label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.meta dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.block {
+  display: grid;
+  gap: 4px;
+}
+
+.block p {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.signature {
+  max-width: min(100%, 320px);
+  max-height: 100px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--navy-50);
+}
+
+.stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.push {
+  margin-left: auto;
+}
+
+.pending-body {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.pending-body > svg {
+  width: 34px;
+  height: 34px;
+  color: var(--warning);
+}
+
+.pending-body p {
+  margin: 0;
+}
+
+.not-found {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 28px;
+}
+
+.not-found p {
+  margin: 0 0 8px;
+}
+
+@media (max-width: 900px) {
+  .stages {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 767px) {
+  .page-header h1 {
+    font-size: 1.25rem;
+  }
+
+  .stage {
+    padding: 18px 16px 20px;
+  }
+
+  .stage-actions .btn,
+  .pending-body .btn {
+    flex: 1 1 auto;
+    min-height: 48px;
+  }
+
+  .push {
+    margin-left: 0;
+  }
+}
+</style>

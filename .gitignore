@@ -1,0 +1,19 @@
+# ===== Segredos (NUNCA subir) =====
+.env
+.env.*
+!.env.example
+
+# ===== Dependências e builds =====
+node_modules/
+frontend/dist/
+
+# ===== IDEs =====
+.idea/
+*.iml
+**/.vscode/*
+!**/.vscode/extensions.json
+
+# ===== Sistema e logs =====
+*.log
+Thumbs.db
+.DS_Store

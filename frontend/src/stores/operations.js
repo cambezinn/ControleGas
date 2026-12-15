@@ -1,7 +1,7 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { loadState, saveState } from '@/utils/storage'
+import { loadState, saveState, removeState } from '@/utils/storage'
 import { formatCapacity } from '@/utils/format'
-import { useItemsStore } from './items'
+import { GASES, makeLine } from '@/utils/gases'
 
 /*
  * Uma OPERAÇÃO tem duas etapas, com o mesmo número sequencial:
@@ -10,8 +10,8 @@ import { useItemsStore } from './items'
  * O protocolo D nunca tem numeração própria: é sempre derivado do número da operação.
  *
  * Etapa: { at, lines, notes, signature, signedAt, by, issuedAt, updatedAt }
- * Linha: { itemId, quantity, label, gasName, capacity, unit } — cópia do item no momento,
- *        para o histórico e os comprovantes não mudarem se o cadastro mudar depois.
+ * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade
+ *        (src/utils/gases.js). Linhas antigas, do tempo do cadastro de itens, têm itemId em vez de gas.
  */
 const STORAGE_KEY = 'operations-v1'
 const SEQ_KEY = 'operations-seq' // último número usado (nunca é reaproveitado)
@@ -40,7 +40,7 @@ function ago(days, hours = 0) {
   return d.toISOString()
 }
 
-function seed(catalog, makeLines) {
+function seed() {
   // [cliente, endereço, retirada (dias, horas atrás), entrega (dias, horas atrás) | null, itens]
   const rows = [
     ['Bar do Zé', 'Rua das Acácias, 145 – Jardim Primavera, Campinas/SP', [0, 2], null, [['CO2', 6, 2], ['CO2', 4, 1]]],
@@ -54,13 +54,10 @@ function seed(catalog, makeLines) {
     ['Antônia Gomes da Silva', 'Rua Maria Monteiro, 64 – Cambuí, Campinas/SP', [6, 5], [6, 3], [['O2', 7, 1]]],
     ['Bar e Lanches Esquina', 'Rua Sampainho, 215 – Taquaral, Campinas/SP', [8, 1], [7, 6], [['CO2', 45, 1], ['CO2', 3.5, 2]]],
   ]
-  const find = (symbol, capacity) =>
-    catalog.items.find((i) => i.capacity === capacity && catalog.findType(i.gasTypeId)?.symbol === symbol)
+  const gasId = (symbol) => GASES.find((g) => g.symbol === symbol)?.id
   const stage = (at, raw, notes = '') => ({
     at,
-    lines: makeLines(
-      raw.map(([s, c, quantity]) => ({ itemId: find(s, c)?.id, quantity })).filter((l) => l.itemId),
-    ),
+    lines: raw.map(([s, c, quantity]) => makeLine(gasId(s), c, quantity)),
     notes,
     signature: null,
     signedAt: null,
@@ -84,19 +81,9 @@ function seed(catalog, makeLines) {
  * Converte as "entregas" da versão anterior (uma etapa só) em operações:
  * entrega aberta → aguardando entrega; finalizada → concluída (mesmos itens nas duas etapas).
  */
-function migrate(old, catalog) {
-  // Completa tipo de gás e capacidade a partir do cadastro (a versão anterior só guardava o nome).
-  const enrich = (l) => {
-    const item = catalog.findItem(l.itemId)
-    return {
-      gasName: item ? catalog.findType(item.gasTypeId)?.name ?? '' : '',
-      capacity: item?.capacity ?? null,
-      unit: item?.unit ?? '',
-      ...l,
-    }
-  }
+function migrate(old) {
   return old.map((d) => {
-    const lines = (d.lines ?? []).map(enrich)
+    const lines = (d.lines ?? []).map((l) => ({ gasName: '', capacity: null, unit: '', ...l }))
     const legacy = d.legacyContainers || d.containers || ''
     const base = { lines, signature: null, signedAt: null, by: '', updatedAt: null }
     const pickup = { ...base, at: d.openedAt, notes: legacy, issuedAt: d.openedAt }
@@ -115,28 +102,20 @@ function migrate(old, catalog) {
   })
 }
 
-function load(catalog, makeLines) {
+function load() {
+  // Sobras do antigo cadastro de itens (não é mais usado).
+  ;['gas-types', 'items', 'seed-n2'].forEach(removeState)
   const current = loadState(STORAGE_KEY, null)
   if (current) return current
   const old = loadState('deliveries-v3', null) || loadState('deliveries-v2', null)
-  return old ? migrate(old, catalog) : seed(catalog, makeLines)
+  return old ? migrate(old) : seed()
 }
 
-/** Monta as linhas a partir do formulário ({ itemId, quantity }), com a cópia dos dados do item. */
+/** Normaliza as linhas vindas do formulário. Linhas antigas (sem gas) são mantidas como estão. */
 function buildLines(lines) {
-  const catalog = useItemsStore()
-  return lines.map(({ itemId, quantity }) => {
-    const item = catalog.findItem(itemId)
-    const type = item ? catalog.findType(item.gasTypeId) : null
-    return {
-      itemId: Number(itemId),
-      quantity: Number(quantity),
-      label: item?.name ?? 'Item removido',
-      gasName: type?.name ?? '',
-      capacity: item?.capacity ?? null,
-      unit: item?.unit ?? '',
-    }
-  })
+  return lines.map(({ key, ...l }) =>
+    l.gas ? makeLine(l.gas, l.capacity, l.quantity) : { ...l, quantity: Number(l.quantity) },
+  )
 }
 
 /** Capacidade de uma linha já formatada ("2,5 kg"). */
@@ -144,7 +123,7 @@ export const lineCapacity = (l) => (l.capacity != null ? formatCapacity(l.capaci
 
 export const useOperationsStore = defineStore('operations', {
   state: () => ({
-    items: load(useItemsStore(), buildLines),
+    items: load(),
     seq: loadState(SEQ_KEY, 0),
   }),
 

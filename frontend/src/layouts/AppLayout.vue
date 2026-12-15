@@ -50,11 +50,6 @@ function sair() {
         <span>Operações</span>
       </RouterLink>
 
-      <RouterLink :to="{ name: 'itens' }" class="nav-item">
-        <AppIcon name="cylinder" />
-        <span>Itens</span>
-      </RouterLink>
-
       <div class="nav-user">
         <span class="avatar">{{ initials }}</span>
         <span class="nav-user-info">

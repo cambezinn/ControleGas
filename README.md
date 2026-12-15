@@ -14,7 +14,7 @@ Protótipo desenvolvido para apresentação. Nesta versão não há backend: os 
 - Protocolos sequenciais (`R-0001` retirada / `D-0001` devolução).
 - Comprovantes em PDF para impressão.
 - Assinatura do cliente na tela (dedo ou mouse).
-- Cadastro de tipos de gás e capacidades dos cilindros.
+- Seleção rápida dos cilindros em grade: CO2 (kg), Oxigênio (m³) e Nitrogênio (m³), com tamanhos pré-definidos.
 - Controle de usuários.
 - Layout responsivo para computador e celular.
 

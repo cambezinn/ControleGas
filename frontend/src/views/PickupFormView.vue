@@ -2,20 +2,18 @@
 import { computed, reactive } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useOperationsStore, protocolR } from '@/stores/operations'
-import { useItemsStore } from '@/stores/items'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { toLocalInput, fromLocalInput } from '@/utils/format'
 import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
-import LinesEditor, { validateLines, formLinesFrom } from '@/components/LinesEditor.vue'
+import LinesEditor, { validateLines, formLinesFrom, linesToSave } from '@/components/LinesEditor.vue'
 import SignatureField from '@/components/SignatureField.vue'
 
 // Etapa 1 da operação: registrar (ou corrigir) a retirada dos cilindros vazios.
 const route = useRoute()
 const router = useRouter()
 const store = useOperationsStore()
-const catalog = useItemsStore()
 const auth = useAuthStore()
 const ui = useUiStore()
 
@@ -37,7 +35,7 @@ const errors = reactive({ clientName: '', at: '', lines: '' })
 function validate() {
   errors.clientName = form.clientName.trim() ? '' : 'Informe o cliente.'
   errors.at = fromLocalInput(form.at) ? '' : 'Informe a data e o horário da retirada.'
-  errors.lines = validateLines(form.lines, catalog)
+  errors.lines = validateLines(form.lines)
   return !errors.clientName && !errors.at && !errors.lines
 }
 
@@ -46,7 +44,7 @@ function fields() {
     clientName: form.clientName,
     address: form.address,
     at: fromLocalInput(form.at),
-    lines: form.lines.map((l) => ({ itemId: Number(l.itemId), quantity: Number(l.quantity) })),
+    lines: linesToSave(form.lines),
     notes: form.notes,
     signature: form.signature,
   }

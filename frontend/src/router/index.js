@@ -45,12 +45,6 @@ const router = createRouter({
           meta: { title: 'Registrar entrega' },
         },
         {
-          path: 'itens',
-          name: 'itens',
-          component: () => import('@/views/ItemsView.vue'),
-          meta: { title: 'Itens' },
-        },
-        {
           path: 'configuracoes',
           name: 'configuracoes',
           component: () => import('@/views/UsersView.vue'),

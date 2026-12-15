@@ -2,14 +2,14 @@
 import { computed, reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useOperationsStore, protocolR, protocolD } from '@/stores/operations'
-import { useItemsStore } from '@/stores/items'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { formatDateTime, toLocalInput, fromLocalInput } from '@/utils/format'
 import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
-import LinesEditor, { validateLines, formLinesFrom } from '@/components/LinesEditor.vue'
+import LinesEditor, { validateLines, formLinesFrom, linesToSave } from '@/components/LinesEditor.vue'
+import { lineKey } from '@/utils/gases'
 import LinesTable from '@/components/LinesTable.vue'
 import SignatureField from '@/components/SignatureField.vue'
 
@@ -18,7 +18,6 @@ import SignatureField from '@/components/SignatureField.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useOperationsStore()
-const catalog = useItemsStore()
 const auth = useAuthStore()
 const ui = useUiStore()
 
@@ -35,21 +34,17 @@ const form = reactive({
 const errors = reactive({ at: '', lines: '' })
 const confirming = ref(false)
 
-const lineKey = (lines) =>
-  JSON.stringify(
-    lines
-      .filter((l) => l.itemId)
-      .map((l) => [Number(l.itemId), Number(l.quantity)])
-      .sort((a, b) => a[0] - b[0]),
-  )
-const differs = computed(() => !blocked && lineKey(form.lines) !== lineKey(op.pickup.lines))
+// Compara gás + tamanho + quantidade, sem depender da ordem.
+const linesSignature = (lines) =>
+  JSON.stringify(lines.map((l) => `${lineKey(l)}x${Number(l.quantity)}`).sort())
+const differs = computed(() => !blocked && linesSignature(form.lines) !== linesSignature(op.pickup.lines))
 
 function validate() {
   const at = fromLocalInput(form.at)
   if (!at) errors.at = 'Informe a data e o horário da entrega.'
   else if (at < op.pickup.at) errors.at = 'A entrega não pode ser anterior à retirada.'
   else errors.at = ''
-  errors.lines = validateLines(form.lines, catalog)
+  errors.lines = validateLines(form.lines)
   return !errors.at && !errors.lines
 }
 
@@ -63,7 +58,7 @@ function finalizar() {
     op.number,
     {
       at: fromLocalInput(form.at),
-      lines: form.lines.map((l) => ({ itemId: Number(l.itemId), quantity: Number(l.quantity) })),
+      lines: linesToSave(form.lines),
       notes: form.notes,
       signature: form.signature,
     },

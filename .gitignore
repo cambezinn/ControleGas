@@ -2,6 +2,8 @@
 .env
 .env.*
 !.env.example
+/integracao.txt
+/Detalhes integracao.txt
 
 # ===== Dependências e builds =====
 node_modules/

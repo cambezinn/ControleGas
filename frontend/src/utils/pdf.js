@@ -1,5 +1,6 @@
 import { formatDate, formatDateTime } from './format'
 import { protocolR, protocolD, lineCapacity, totalQty } from '@/stores/operations'
+import { useUiStore } from '@/stores/ui'
 import logoUrl from '@/assets/img/logo-symbol.png'
 
 const COMPANY = 'Dioxigases'
@@ -31,8 +32,8 @@ const KINDS = {
 }
 
 /**
- * Abre o comprovante da operação em uma nova aba (o visualizador do navegador permite
- * conferir, imprimir e salvar). Se o navegador bloquear a aba, faz o download.
+ * Gera o comprovante da operação e abre a janela de compartilhamento (ShareDialog, no
+ * layout): compartilhar por WhatsApp/e-mail etc., abrir/imprimir ou baixar.
  * O PDF é montado sempre a partir dos dados salvos: abrir de novo não gera protocolo
  * nem documento novo, só uma nova via do mesmo comprovante.
  *
@@ -40,22 +41,18 @@ const KINDS = {
  * @param {'R'|'D'} kind
  */
 export async function abrirComprovante(op, kind) {
-  // Abre a aba já no clique (antes do await) para o Safari/iOS não bloquear o pop-up.
-  const win = window.open('', '_blank')
-  if (win) {
-    win.document.write('<p style="font-family:sans-serif;padding:24px;color:#0a1f44">Gerando comprovante…</p>')
-  }
+  const ui = useUiStore()
+  const protocol = kind === 'R' ? protocolR(op.number) : protocolD(op.number)
+  const info = { protocol, title: KINDS[kind].title, clientName: op.clientName }
+  ui.showPdf({ ...info, loading: true })
 
   try {
     const [{ jsPDF }, logo] = await Promise.all([import('jspdf'), carregarLogo()])
     const doc = montarPdf(new jsPDF({ unit: 'mm', format: 'a4' }), op, kind, logo)
-    const protocol = kind === 'R' ? protocolR(op.number) : protocolD(op.number)
-    const fileName = `comprovante-${protocol}.pdf`
-
-    if (win) win.location.href = doc.output('bloburl', { filename: fileName })
-    else doc.save(fileName)
+    const blob = doc.output('blob')
+    ui.showPdf({ ...info, loading: false, blob, fileName: `comprovante-${protocol}.pdf` })
   } catch (e) {
-    win?.close()
+    ui.closePdf()
     throw e
   }
 }
@@ -288,10 +285,6 @@ function montarPdf(doc, op, kind, logo) {
   font('normal', 9, MUTED)
   doc.text('Assinatura do cliente', M, y + 5)
   doc.text('Data', M + sigW + 10, y + 5)
-
-  y += 22
-  doc.line(M, y, M + sigW, y)
-  doc.text('Nome legível / documento', M, y + 5)
 
   // ---------- Rodapé em todas as páginas ----------
   const pages = doc.getNumberOfPages()

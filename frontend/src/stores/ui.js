@@ -6,8 +6,16 @@ let timer = null
 export const useUiStore = defineStore('ui', {
   state: () => ({
     toast: null, // { message, type }
+    // Comprovante na janela de compartilhar: { protocol, title, clientName, loading, blob?, fileName? }
+    pdf: null,
   }),
   actions: {
+    showPdf(pdf) {
+      this.pdf = pdf
+    },
+    closePdf() {
+      this.pdf = null
+    },
     notify(message, type = 'success') {
       this.toast = { message, type, at: Date.now() }
       clearTimeout(timer)

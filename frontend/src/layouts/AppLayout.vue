@@ -5,6 +5,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
+import ShareDialog from '@/components/ShareDialog.vue'
 
 const auth = useAuthStore()
 const ui = useUiStore()
@@ -79,6 +80,7 @@ function sair() {
       <RouterView :key="$route.fullPath" />
     </main>
 
+    <ShareDialog />
     <Transition name="toast">
       <div v-if="ui.toast" :key="ui.toast.at" class="toast" :class="`toast-${ui.toast.type}`" role="status">
         <AppIcon :name="ui.toast.type === 'success' ? 'check' : 'x'" />

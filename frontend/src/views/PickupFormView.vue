@@ -55,7 +55,7 @@ function salvar() {
   if (isNew) {
     const created = store.createPickup(fields(), auth.user?.name ?? '')
     const protocol = protocolR(created.number)
-    // Comprovante R gerado na hora (abre em nova aba para conferir, imprimir ou salvar).
+    // Comprovante R gerado na hora (janela para compartilhar, abrir/imprimir ou baixar).
     abrirComprovante(created, 'R').catch((e) => {
       console.error(e)
       ui.notify(`Retirada ${protocol} registrada, mas o PDF não abriu. Use "Comprovante R" na operação.`, 'error')
@@ -169,7 +169,7 @@ function salvar() {
           </button>
         </div>
         <p v-if="isNew" class="muted footnote">
-          Ao registrar, o protocolo é gerado e o comprovante de retirada abre em uma nova aba para imprimir ou salvar.
+          Ao registrar, o protocolo é gerado e o comprovante de retirada fica pronto para compartilhar (WhatsApp, e-mail…), imprimir ou baixar.
         </p>
       </form>
     </template>

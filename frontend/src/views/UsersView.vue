@@ -4,7 +4,7 @@ import { useUsersStore, normalizeLogin, PAPEIS } from '@/stores/users'
 import { useAuthStore, LOGIN_REGEX, SENHA_MIN } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { useClientesStore } from '@/stores/clientes'
-import { formatDateTime } from '@/utils/format'
+import { formatDateTime, formatThousands } from '@/utils/format'
 import AppIcon from '@/components/AppIcon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
@@ -12,7 +12,6 @@ const users = useUsersStore()
 const auth = useAuthStore()
 const ui = useUiStore()
 const clientes = useClientesStore()
-const milhar = (n) => n.toLocaleString('pt-BR')
 
 onMounted(() => {
   if (auth.isAdmin) users.carregar()
@@ -165,7 +164,7 @@ async function trocarMinhaSenha() {
 // ---------------------------------------------------------------------------
 async function atualizarClientes() {
   const ok = await clientes.atualizar({ forcar: true })
-  if (ok) ui.notify(`Lista de clientes atualizada: ${milhar(clientes.total)} clientes.`)
+  if (ok) ui.notify(`Lista de clientes atualizada: ${formatThousands(clientes.total)} clientes.`)
   else ui.notify(`Não foi possível atualizar: ${clientes.erro}`, 'error')
 }
 
@@ -341,7 +340,7 @@ const initials = (name) =>
             </strong>
             <span class="muted">@{{ u.login }} · {{ PAPEIS[u.papel] }}<template v-if="u.oculto"> · oculto</template></span>
           </div>
-          <span class="badge" :class="u.active ? 'badge-finalizado' : 'badge-inativo'">
+          <span class="badge" :class="u.active ? 'badge-ativo' : 'badge-inativo'">
             {{ u.active ? 'Ativo' : 'Inativo' }}
           </span>
           <div class="user-action">
@@ -369,7 +368,7 @@ const initials = (name) =>
         <h2><AppIcon name="users" /> Clientes da ProntoSoft</h2>
         <p v-if="!clientes.configurado" class="muted">Integração com a ProntoSoft não configurada neste ambiente.</p>
         <p v-else-if="clientes.total" class="muted">
-          {{ milhar(clientes.total) }} clientes para sugestão · lista de {{ formatDateTime(clientes.atualizadoEm) }}
+          {{ formatThousands(clientes.total) }} clientes para sugestão · lista de {{ formatDateTime(clientes.atualizadoEm) }}
         </p>
         <p v-else class="muted">Lista ainda não baixada.</p>
         <p v-if="clientes.erro" class="erro-clientes">{{ clientes.erro }}</p>

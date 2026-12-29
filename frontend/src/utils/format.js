@@ -12,22 +12,15 @@ export function formatDateTime(iso) {
   return `${formatDate(iso)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-export function formatNumber(n) {
-  return String(n).padStart(5, '0')
-}
-
-
 /** Capacidade com vírgula decimal: 2.5 → "2,5 kg". */
+
+/** Número com separador de milhar: 5793 → "5.793". */
+export const formatThousands = (n) => Number(n).toLocaleString('pt-BR')
+
 export function formatCapacity(capacity, unit = '') {
   const n = Number(capacity)
   const text = Number.isFinite(n) ? n.toLocaleString('pt-BR', { maximumFractionDigits: 3 }) : ''
   return unit ? `${text} ${unit}` : text
-}
-
-/** Lê número digitado com vírgula ou ponto ("2,5" → 2.5). Retorna NaN se inválido. */
-export function parseDecimal(value) {
-  const s = String(value ?? '').trim().replace(/\s/g, '').replace(',', '.')
-  return /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN
 }
 
 /** ISO → valor de <input type="datetime-local"> no fuso do aparelho ("2026-12-07T14:30"). */

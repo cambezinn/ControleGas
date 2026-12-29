@@ -50,11 +50,6 @@ const router = createRouter({
           component: () => import('@/views/UsersView.vue'),
           meta: { title: 'Configurações' },
         },
-        { path: 'usuarios', redirect: { name: 'configuracoes' } },
-        // Endereços da versão anterior (entregas) continuam funcionando.
-        { path: 'entregas', redirect: { name: 'operacoes' } },
-        { path: 'entregas/nova', redirect: { name: 'retirada-nova' } },
-        { path: 'entregas/:numero(\\d+)', redirect: (to) => ({ name: 'operacao', params: to.params }) },
       ],
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'operacoes' } },

@@ -33,21 +33,8 @@ export const GASES = [
 
 export const findGas = (id) => GASES.find((g) => g.id === id) || null
 
-/**
- * Descobre o gás de uma linha salva. Linhas antigas (do tempo do cadastro de itens)
- * não têm `gas`, só o nome do gás e o texto do item.
- */
-export function gasOfLine(l) {
-  if (l.gas) return l.gas
-  const text = `${l.gasName ?? ''} ${l.label ?? ''}`.toLowerCase()
-  if (text.includes('co2') || text.includes('carbônico')) return 'co2'
-  if (text.includes('nitrog') || /\bn2\b/.test(text)) return 'n2'
-  if (text.includes('oxig') || /\bo2\b/.test(text)) return 'o2'
-  return ''
-}
-
 /** Descrição do item: "CO2 2,5 kg", "Nitrogênio 7 m³". */
-export function lineLabel(gasId, capacity) {
+function lineLabel(gasId, capacity) {
   const g = findGas(gasId)
   return g ? `${g.label} ${formatCapacity(capacity, g.unit)}` : formatCapacity(capacity)
 }
@@ -72,20 +59,13 @@ export function makeLine(gasId, capacity, quantity) {
 export function totalsByGas(lines) {
   const sums = new Map()
   for (const l of lines) {
+    const g = findGas(l.gas)
     const cap = Number(l.capacity)
     const qty = Number(l.quantity)
-    if (!(cap > 0) || !(qty > 0)) continue
-    const id = gasOfLine(l)
-    const g = findGas(id)
-    const key = id || `${l.gasName || '?'}|${l.unit}`
-    const entry = sums.get(key) ?? {
-      order: g ? GASES.indexOf(g) : GASES.length,
-      label: g?.label ?? (l.gasName || 'Outros'),
-      unit: g?.unit ?? l.unit ?? '',
-      amount: 0,
-    }
+    if (!g || !(cap > 0) || !(qty > 0)) continue
+    const entry = sums.get(g.id) ?? { order: GASES.indexOf(g), label: g.label, unit: g.unit, amount: 0 }
     entry.amount += cap * qty
-    sums.set(key, entry)
+    sums.set(g.id, entry)
   }
   return [...sums.values()]
     .sort((a, b) => a.order - b.order)
@@ -93,4 +73,4 @@ export function totalsByGas(lines) {
 }
 
 /** Chave para comparar/somar linhas do mesmo gás e tamanho. */
-export const lineKey = (l) => `${gasOfLine(l)}:${Number(l.capacity)}`
+export const lineKey = (l) => `${l.gas}:${Number(l.capacity)}`

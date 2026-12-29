@@ -4,6 +4,9 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import router from './router'
 import './assets/main.css'
+import { removeOldState } from './utils/storage'
+
+removeOldState()
 
 const app = createApp(App)
 

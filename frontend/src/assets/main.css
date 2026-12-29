@@ -283,22 +283,14 @@ textarea.input {
   background: currentColor;
 }
 
-.badge-aberto {
-  color: var(--warning);
-  background: var(--warning-bg);
-}
-
-.badge-finalizado {
-  color: var(--success);
-  background: var(--success-bg);
-}
-
+/* Status da operação (badge-${status}) e do usuário */
 .badge-aguardando {
   color: var(--warning);
   background: var(--warning-bg);
 }
 
-.badge-concluida {
+.badge-concluida,
+.badge-ativo {
   color: var(--success);
   background: var(--success-bg);
 }

@@ -72,7 +72,7 @@ const totals = computed(() => totalsByGas(lines.value))
 export function validateLines(lines) {
   if (!lines.length) return 'Adicione ao menos um cilindro.'
   if (lines.some((l) => !Number.isInteger(Number(l.quantity)) || Number(l.quantity) < 1))
-    return 'Informe a quantidade de cada item (número inteiro, a partir de 1).'
+    return 'Informe a quantidade de cada cilindro (número inteiro, a partir de 1).'
   return ''
 }
 

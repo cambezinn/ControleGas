@@ -1,5 +1,5 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { loadState, saveState, removeState } from '@/utils/storage'
+import { loadState, saveState } from '@/utils/storage'
 import { formatCapacity } from '@/utils/format'
 import { GASES, makeLine } from '@/utils/gases'
 
@@ -11,8 +11,7 @@ import { GASES, makeLine } from '@/utils/gases'
  *
  * prontosoftId: código do cliente na ProntoSoft (null se o nome foi digitado e não escolhido da lista).
  * Etapa: { at, lines, notes, signature, signedAt, by, issuedAt, updatedAt }
- * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade
- *        (src/utils/gases.js). Linhas antigas, do tempo do cadastro de itens, têm itemId em vez de gas.
+ * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade (src/utils/gases.js).
  */
 const STORAGE_KEY = 'operations-v1'
 const SEQ_KEY = 'operations-seq' // último número usado (nunca é reaproveitado)
@@ -26,8 +25,6 @@ const pad4 = (n) => String(n).padStart(4, '0')
 export const protocolR = (number) => `R-${pad4(number)}`
 export const protocolD = (number) => `D-${pad4(number)}`
 
-/** Descrição de uma linha para listas: "2x CO2 6 kg". */
-export const describeLine = (l) => `${l.quantity}x ${l.label}`
 export const totalQty = (lines) => lines.reduce((s, l) => s + Number(l.quantity || 0), 0)
 
 // ---------------------------------------------------------------------------
@@ -78,49 +75,15 @@ function seed() {
   }))
 }
 
-/**
- * Converte as "entregas" da versão anterior (uma etapa só) em operações:
- * entrega aberta → aguardando entrega; finalizada → concluída (mesmos itens nas duas etapas).
- */
-function migrate(old) {
-  return old.map((d) => {
-    const lines = (d.lines ?? []).map((l) => ({ gasName: '', capacity: null, unit: '', ...l }))
-    const legacy = d.legacyContainers || d.containers || ''
-    const base = { lines, signature: null, signedAt: null, by: '', updatedAt: null }
-    const pickup = { ...base, at: d.openedAt, notes: legacy, issuedAt: d.openedAt }
-    const delivery =
-      d.status === 'finalizado'
-        ? { ...base, at: d.finishedAt, notes: '', signature: d.signature ?? null, signedAt: d.signedAt ?? null, issuedAt: d.finishedAt }
-        : null
-    return {
-      number: d.number,
-      clientName: d.clientName,
-      address: d.address ?? '',
-      pickup,
-      delivery,
-      status: delivery ? 'concluida' : 'aguardando',
-    }
-  })
-}
-
 function load() {
-  // Sobras do antigo cadastro de itens (não é mais usado).
-  ;['gas-types', 'items', 'seed-n2'].forEach(removeState)
-  const current = loadState(STORAGE_KEY, null)
-  if (current) return current
-  const old = loadState('deliveries-v3', null) || loadState('deliveries-v2', null)
-  return old ? migrate(old) : seed()
+  return loadState(STORAGE_KEY, null) ?? seed()
 }
 
-/** Normaliza as linhas vindas do formulário. Linhas antigas (sem gas) são mantidas como estão. */
-function buildLines(lines) {
-  return lines.map(({ key, ...l }) =>
-    l.gas ? makeLine(l.gas, l.capacity, l.quantity) : { ...l, quantity: Number(l.quantity) },
-  )
-}
+/** Remonta as linhas vindas do formulário a partir do gás e do tamanho (descarta campos da tela). */
+const buildLines = (lines) => lines.map((l) => makeLine(l.gas, l.capacity, l.quantity))
 
 /** Capacidade de uma linha já formatada ("2,5 kg"). */
-export const lineCapacity = (l) => (l.capacity != null ? formatCapacity(l.capacity, l.unit) : '—')
+export const lineCapacity = (l) => formatCapacity(l.capacity, l.unit)
 
 export const useOperationsStore = defineStore('operations', {
   state: () => ({

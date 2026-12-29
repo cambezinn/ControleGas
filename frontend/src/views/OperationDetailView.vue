@@ -86,6 +86,7 @@ const stages = computed(() => {
         <div>
           <p class="eyebrow">Operação</p>
           <h1>{{ op.clientName }}</h1>
+          <p v-if="op.prontosoftId != null" class="prontosoft">Cliente ProntoSoft · cód. {{ op.prontosoftId }}</p>
           <p v-if="op.address">{{ op.address }}</p>
         </div>
         <span class="badge badge-lg" :class="`badge-${op.status}`">{{ STATUS[op.status] }}</span>
@@ -179,6 +180,12 @@ const stages = computed(() => {
 </template>
 
 <style scoped>
+.prontosoft {
+  margin-top: 2px;
+  font-size: 0.85rem;
+  color: var(--success);
+}
+
 .page {
   max-width: 1080px;
 }

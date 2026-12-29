@@ -9,6 +9,7 @@ import { GASES, makeLine } from '@/utils/gases'
  *   2. Entrega  (delivery) → protocolo D-0001: cilindros cheios levados de volta.
  * O protocolo D nunca tem numeração própria: é sempre derivado do número da operação.
  *
+ * prontosoftId: código do cliente na ProntoSoft (null se o nome foi digitado e não escolhido da lista).
  * Etapa: { at, lines, notes, signature, signedAt, by, issuedAt, updatedAt }
  * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade
  *        (src/utils/gases.js). Linhas antigas, do tempo do cadastro de itens, têm itemId em vez de gas.
@@ -154,12 +155,13 @@ export const useOperationsStore = defineStore('operations', {
     },
 
     /** Etapa 1: registra a retirada e gera o protocolo R. */
-    createPickup({ clientName, address, at, lines, notes, signature }, by = '') {
+    createPickup({ clientName, prontosoftId = null, address, at, lines, notes, signature }, by = '') {
       const now = new Date().toISOString()
       const number = this.nextNumber()
       const op = {
         number,
         clientName: clientName.trim(),
+        prontosoftId: prontosoftId ?? null,
         address: address.trim(),
         pickup: {
           at,
@@ -181,11 +183,12 @@ export const useOperationsStore = defineStore('operations', {
     },
 
     /** Corrige a retirada enquanto a entrega não foi registrada. O protocolo não muda. */
-    updatePickup(number, { clientName, address, at, lines, notes, signature }) {
+    updatePickup(number, { clientName, prontosoftId = null, address, at, lines, notes, signature }) {
       const op = this.getByNumber(number)
       if (!op || op.status !== 'aguardando') return null
       const p = op.pickup
       op.clientName = clientName.trim()
+      op.prontosoftId = prontosoftId ?? null
       op.address = address.trim()
       if (signature !== p.signature) p.signedAt = signature ? new Date().toISOString() : null
       Object.assign(p, {

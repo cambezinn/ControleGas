@@ -9,6 +9,7 @@ import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
 import LinesEditor, { validateLines, formLinesFrom, linesToSave } from '@/components/LinesEditor.vue'
 import SignatureField from '@/components/SignatureField.vue'
+import ClientePicker from '@/components/ClientePicker.vue'
 
 // Etapa 1 da operação: registrar (ou corrigir) a retirada dos cilindros vazios.
 const route = useRoute()
@@ -24,6 +25,7 @@ const nextProtocol = computed(() => protocolR(store.nextNumber()))
 
 const form = reactive({
   clientName: op?.clientName ?? '',
+  prontosoftId: op?.prontosoftId ?? null,
   address: op?.address ?? '',
   at: toLocalInput(op?.pickup.at),
   lines: formLinesFrom(op?.pickup.lines),
@@ -42,6 +44,7 @@ function validate() {
 function fields() {
   return {
     clientName: form.clientName,
+    prontosoftId: form.prontosoftId,
     address: form.address,
     at: fromLocalInput(form.at),
     lines: linesToSave(form.lines),
@@ -104,13 +107,11 @@ function salvar() {
         <div class="form-grid-3">
           <div class="field span-2">
             <label for="client">Cliente</label>
-            <input
-              id="client"
+            <ClientePicker
               v-model="form.clientName"
-              class="input"
-              :class="{ 'has-error': errors.clientName }"
-              type="text"
-              autocomplete="off"
+              v-model:cliente-id="form.prontosoftId"
+              input-id="client"
+              :invalid="Boolean(errors.clientName)"
               placeholder="Nome do cliente ou estabelecimento"
             />
             <span v-if="errors.clientName" class="field-error">{{ errors.clientName }}</span>

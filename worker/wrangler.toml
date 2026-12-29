@@ -1,0 +1,23 @@
+# Intermediário ControleGas <-> ProntoSoft (lista de clientes para sugestão).
+name = "controlegas-clientes"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Lista enxuta de clientes, atualizada pelo cron abaixo.
+[[kv_namespaces]]
+binding = "CLIENTES"
+
+# Uma vez por dia, às 6h de Brasília (o cron da Cloudflare usa UTC: 9h UTC = 6h em UTC-3).
+# Fora isso, só pelo botão "Atualizar clientes" do app (Configurações).
+[triggers]
+crons = ["0 9 * * *"]
+
+[vars]
+# Endereços do app que podem chamar o Worker, separados por vírgula.
+ALLOWED_ORIGINS = "*"
+
+# Segredos (NÃO ficam aqui):
+#   PRONTOSOFT_KEY  chave de integração da ProntoSoft
+#   APP_TOKEN       senha que o app manda em "Authorization: Bearer ..."
+# Em produção: npx wrangler secret put PRONTOSOFT_KEY  /  npx wrangler secret put APP_TOKEN
+# No computador: arquivo .dev.vars (fora do git), veja .dev.vars.example

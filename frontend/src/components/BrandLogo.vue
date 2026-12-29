@@ -1,7 +1,7 @@
 <script setup>
-import logoUrl from '@/assets/img/logo-symbol.png'
+import logoUrl from '@/assets/img/logo.jpg'
 
-// Símbolo da marca (branco, fundo transparente): usar sobre fundo azul marinho.
+// Logo da marca (quadrada, com fundo azul próprio).
 defineProps({ size: { type: Number, default: 36 } })
 </script>
 
@@ -13,7 +13,8 @@ defineProps({ size: { type: Number, default: 36 } })
 .brand-logo {
   display: block;
   flex: none;
-  object-fit: contain;
+  object-fit: cover;
+  border-radius: 22%;
   user-select: none;
 }
 </style>

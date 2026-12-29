@@ -1,7 +1,7 @@
 import { formatDate, formatDateTime } from './format'
 import { protocolR, protocolD, lineCapacity, totalQty } from '@/stores/operations'
 import { useUiStore } from '@/stores/ui'
-import logoUrl from '@/assets/img/logo-symbol.png'
+import logoUrl from '@/assets/img/logo.jpg'
 
 const COMPANY = 'Dioxigases'
 
@@ -126,7 +126,7 @@ function montarPdf(doc, op, kind, logo) {
     let tx = M
     if (logo) {
       const s = compacto ? 12 : 20
-      doc.addImage(logo, 'PNG', M, (h - s) / 2, s, s)
+      doc.addImage(logo, 'JPEG', M, (h - s) / 2, s, s)
       tx = M + s + 5
     }
     font('bold', compacto ? 12 : 17, [255, 255, 255])

@@ -1,7 +1,9 @@
 import { formatDate, formatDateTime } from './format'
 import { protocolR, protocolD, lineCapacity, totalQty } from '@/stores/operations'
+import { totalsByGas } from '@/utils/gases'
 import { useUiStore } from '@/stores/ui'
-import logoUrl from '@/assets/img/logo.jpg'
+// Versão com cantos arredondados e transparentes (o PDF não tem CSS para arredondar).
+import logoUrl from '@/assets/img/logo-arredondado.png'
 
 const COMPANY = 'Dioxigases'
 
@@ -126,7 +128,7 @@ function montarPdf(doc, op, kind, logo) {
     let tx = M
     if (logo) {
       const s = compacto ? 12 : 20
-      doc.addImage(logo, 'JPEG', M, (h - s) / 2, s, s)
+      doc.addImage(logo, 'PNG', M, (h - s) / 2, s, s, 'logo', 'FAST')
       tx = M + s + 5
     }
     font('bold', compacto ? 12 : 17, [255, 255, 255])
@@ -233,11 +235,26 @@ function montarPdf(doc, op, kind, logo) {
     y += 9
     doc.line(M, y, M + contentW, y)
   }
+  // Total de cilindros e, à direita, a soma por gás (tamanho × quantidade): "CO2 11 kg · Oxigênio 14 m³".
   reservar(9)
   font('bold', 10)
   cellText(String(totalQty(lines)), 0, y + 5.6)
   font('normal', 10, MUTED)
-  doc.text(`cilindro${totalQty(lines) === 1 ? '' : 's'} no total`, cellX(1) + 3, y + 5.6)
+  const rotulo = `cilindro${totalQty(lines) === 1 ? '' : 's'} no total`
+  doc.text(rotulo, cellX(1) + 3, y + 5.6)
+  const porGas = pdfText(totalsByGas(lines).map((t) => t.text).join('  ·  '))
+  if (porGas) {
+    font('bold', 10, NAVY)
+    const livre = contentW - (cellX(1) - M) - doc.getTextWidth(rotulo) - 14
+    if (doc.getTextWidth(porGas) <= livre) {
+      doc.text(porGas, M + contentW - 3, y + 5.6, { align: 'right' })
+    } else {
+      // Não cabe na mesma linha (muitos gases): vai para a linha de baixo.
+      y += 6
+      reservar(9)
+      doc.text(porGas, M + contentW - 3, y + 5.6, { align: 'right' })
+    }
+  }
   y += 18
 
   // ---------- Observação ----------
@@ -269,7 +286,7 @@ function montarPdf(doc, op, kind, logo) {
       const ratio = Math.min((sigW - 6) / props.width, 24 / props.height)
       const iw = props.width * ratio
       const ih = props.height * ratio
-      doc.addImage(stage.signature, 'PNG', M + 3, y - ih - 0.5, iw, ih)
+      doc.addImage(stage.signature, 'PNG', M + 3, y - ih - 0.5, iw, ih, undefined, 'FAST')
     } catch (e) {
       console.warn('Assinatura inválida no PDF', e)
     }

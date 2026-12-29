@@ -1,8 +1,13 @@
 <script setup>
+import { computed } from 'vue'
 import { lineCapacity, totalQty } from '@/stores/operations'
+import { totalsByGas } from '@/utils/gases'
 
 // Tabela somente leitura dos itens de uma etapa (retirada ou entrega).
-defineProps({ lines: { type: Array, required: true } })
+const props = defineProps({ lines: { type: Array, required: true } })
+
+// Soma por gás (tamanho × quantidade), igual ao formulário: "CO2 11 kg", "Oxigênio 14 m³".
+const totals = computed(() => totalsByGas(props.lines))
 </script>
 
 <template>
@@ -26,10 +31,17 @@ defineProps({ lines: { type: Array, required: true } })
         <td colspan="4" class="muted">Nenhum item registrado.</td>
       </tr>
     </tbody>
-    <tfoot v-if="lines.length > 1">
+    <tfoot v-if="lines.length">
       <tr>
         <td class="q">{{ totalQty(lines) }}</td>
-        <td colspan="3">cilindros no total</td>
+        <td colspan="3">
+          <div class="rodape">
+            <span>cilindro{{ totalQty(lines) === 1 ? '' : 's' }} no total</span>
+            <span v-if="totals.length" class="por-gas">
+              <strong v-for="t in totals" :key="t.label">{{ t.text }}</strong>
+            </span>
+          </div>
+        </td>
       </tr>
     </tfoot>
   </table>
@@ -70,6 +82,25 @@ tfoot td {
   border-bottom: 0;
   color: var(--text-muted);
   font-size: 0.9rem;
+}
+
+.rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.por-gas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.por-gas strong {
+  color: var(--navy-900);
+  white-space: nowrap;
 }
 
 .q {

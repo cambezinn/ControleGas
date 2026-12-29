@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@supabase/supabase-js": "^2.121.0",
     "jspdf": "^4.2.1",
     "pdfjs-dist": "^6.5.438",
     "pinia": "^4.0.3",

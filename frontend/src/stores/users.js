@@ -1,19 +1,36 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { loadState, saveState } from '@/utils/storage'
+import { supabase } from '@/lib/supabase'
+import { normalizeLogin } from './auth'
 
-// Dados de demonstração. Em produção as senhas ficam no backend (com hash), nunca no navegador.
-const SEED = [
-  { id: 1, name: 'Administrador', login: 'admin', password: 'admin123', active: true },
-  { id: 2, name: 'Carlos Henrique Souza', login: 'carlos', password: '1234', active: true },
-  { id: 3, name: 'Juliana Ferreira Lima', login: 'juliana', password: '1234', active: true },
-  { id: 4, name: 'Marcos Paulo Ribeiro', login: 'marcos', password: '1234', active: false },
-]
+export { normalizeLogin }
 
-export const normalizeLogin = (login) => String(login || '').trim().toLowerCase()
+export const PAPEIS = {
+  suporte: 'Suporte',
+  admin: 'Administrador',
+  operador: 'Operador',
+}
+
+/*
+ * Usuários do app (tabela public.perfis). Ler é direto (RLS: o suporte oculto só aparece para o suporte);
+ * criar/alterar passa pela Edge Function admin-usuarios, que confere as permissões no servidor.
+ */
+const doPerfil = (p) => ({ id: p.id, name: p.nome, login: p.login, papel: p.papel, active: p.ativo, oculto: p.oculto })
+
+async function chamar(acao, payload) {
+  const { data, error } = await supabase.functions.invoke('admin-usuarios', { body: { acao, ...payload } })
+  if (error) {
+    // Erro com mensagem do servidor (ex.: "Este login já está em uso.")
+    const msg = await error.context?.json?.().then((b) => b?.erro).catch(() => null)
+    throw new Error(msg || 'Não foi possível concluir. Verifique a conexão e tente novamente.')
+  }
+  return data
+}
 
 export const useUsersStore = defineStore('users', {
   state: () => ({
-    items: loadState('users', SEED),
+    items: [],
+    carregando: false,
+    erro: '',
   }),
 
   getters: {
@@ -23,45 +40,57 @@ export const useUsersStore = defineStore('users', {
   },
 
   actions: {
-    persist() {
-      saveState('users', this.items)
+    async carregar() {
+      this.carregando = true
+      this.erro = ''
+      try {
+        const { data, error } = await supabase.from('perfis').select('id, nome, login, papel, ativo, oculto').order('nome')
+        if (error) throw error
+        this.items = data.map(doPerfil)
+      } catch (e) {
+        console.error(e)
+        this.erro = 'Não foi possível carregar os usuários.'
+      } finally {
+        this.carregando = false
+      }
     },
 
     findById(id) {
       return this.items.find((u) => u.id === id) || null
     },
 
-    findByLogin(login) {
+    loginExists(login, exceptId = null) {
       const key = normalizeLogin(login)
-      return this.items.find((u) => u.login === key) || null
+      return this.items.some((u) => u.login === key && u.id !== exceptId)
     },
 
-    loginExists(login) {
-      return Boolean(this.findByLogin(login))
+    substituir(p) {
+      const u = doPerfil(p)
+      const i = this.items.findIndex((x) => x.id === u.id)
+      if (i === -1) this.items.push(u)
+      else this.items[i] = u
+      return u
     },
 
-    create({ name, login, password }) {
-      const id = Math.max(0, ...this.items.map((u) => u.id)) + 1
-      const user = {
-        id,
-        name: name.trim(),
-        login: normalizeLogin(login),
-        password,
-        active: true,
-      }
-      this.items.push(user)
-      this.persist()
-      return user
+    async create({ name, login, password, papel = 'operador' }) {
+      const r = await chamar('criar', { nome: name, login: normalizeLogin(login), senha: password, papel })
+      return this.substituir(r.usuario)
     },
 
-    setActive(id, active) {
-      const user = this.findById(id)
-      if (!user) return
-      user.active = active
-      this.persist()
+    async update(id, { name, login, papel }) {
+      const r = await chamar('atualizar', { id, nome: name, login: login && normalizeLogin(login), papel })
+      return this.substituir(r.usuario)
+    },
+
+    async setActive(id, ativo) {
+      const r = await chamar('ativar', { id, ativo })
+      return this.substituir(r.usuario)
+    },
+
+    async resetPassword(id, senha) {
+      await chamar('redefinir_senha', { id, senha })
     },
   },
 })
 
-// Atualiza a store sem recarregar a página durante o desenvolvimento.
 if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useUsersStore, import.meta.hot))

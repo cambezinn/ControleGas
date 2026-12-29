@@ -19,8 +19,7 @@ async function entrar() {
     return
   }
   loading.value = true
-  await new Promise((r) => setTimeout(r, 350)) // simula a chamada ao servidor
-  const res = auth.login(form.login, form.password)
+  const res = await auth.login(form.login, form.password)
   loading.value = false
   if (!res.ok) {
     error.value = res.error
@@ -82,7 +81,6 @@ async function entrar() {
           {{ loading ? 'Entrando…' : 'Entrar' }}
         </button>
 
-        <p class="demo-hint">Demonstração: <strong>admin</strong> / <strong>admin123</strong></p>
       </form>
     </section>
   </div>
@@ -176,12 +174,6 @@ async function entrar() {
   font-size: 1rem;
 }
 
-.demo-hint {
-  margin: 0;
-  text-align: center;
-  font-size: 0.85rem;
-  color: var(--text-muted);
-}
 
 @media (max-width: 860px) {
   .login {

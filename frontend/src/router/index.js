@@ -62,8 +62,9 @@ const router = createRouter({
   scrollBehavior: () => ({ top: 0 }),
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to) => {
   const auth = useAuthStore()
+  await auth.init() // restaura a sessão salva antes de decidir (só espera na 1ª navegação)
   if (to.meta.public) {
     return auth.isAuthenticated && to.name === 'login' ? { name: 'operacoes' } : true
   }

@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
@@ -20,10 +20,18 @@ const initials = computed(() =>
     .toUpperCase(),
 )
 
-function sair() {
-  auth.logout()
+async function sair() {
+  await auth.logout()
   router.push({ name: 'login' })
 }
+
+// Sessão encerrada por fora (expirou, usuário inativado em outro aparelho...): volta para o login.
+watch(
+  () => auth.isAuthenticated,
+  (ok) => {
+    if (!ok) router.replace({ name: 'login' })
+  },
+)
 </script>
 
 <template>

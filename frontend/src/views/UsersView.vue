@@ -1,7 +1,7 @@
 <script setup>
-import { reactive, ref } from 'vue'
-import { useUsersStore, normalizeLogin } from '@/stores/users'
-import { useAuthStore } from '@/stores/auth'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useUsersStore, normalizeLogin, PAPEIS } from '@/stores/users'
+import { useAuthStore, LOGIN_REGEX, SENHA_MIN } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { useClientesStore } from '@/stores/clientes'
 import { formatDateTime } from '@/utils/format'
@@ -14,63 +14,159 @@ const ui = useUiStore()
 const clientes = useClientesStore()
 const milhar = (n) => n.toLocaleString('pt-BR')
 
+onMounted(() => {
+  if (auth.isAdmin) users.carregar()
+})
+
+// ---------------------------------------------------------------------------
+// Permissões (as mesmas regras da Edge Function admin-usuarios; lá é que valem de verdade)
+// ---------------------------------------------------------------------------
+const papeisAtribuiveis = computed(() =>
+  auth.isSuporte ? ['admin', 'operador'] : auth.papel === 'admin' ? ['operador'] : [],
+)
+const podeGerenciar = (u) =>
+  u.id !== auth.user?.id && u.papel !== 'suporte' && papeisAtribuiveis.value.includes(u.papel)
+
+// ---------------------------------------------------------------------------
+// Formulário: novo usuário / editar usuário / redefinir senha
+// ---------------------------------------------------------------------------
+const modo = ref(null) // 'novo' | 'editar' | 'senha' | null
+const alvo = ref(null) // usuário sendo editado
+const salvando = ref(false)
+const form = reactive({ name: '', login: '', password: '', password2: '', papel: 'operador' })
+const errors = reactive({ name: '', login: '', password: '', password2: '', geral: '' })
+
+function limpar() {
+  Object.assign(form, { name: '', login: '', password: '', password2: '', papel: papeisAtribuiveis.value.at(-1) ?? 'operador' })
+  Object.keys(errors).forEach((k) => (errors[k] = ''))
+}
+
+function abrirNovo() {
+  limpar()
+  alvo.value = null
+  modo.value = 'novo'
+}
+
+function abrirEditar(u) {
+  limpar()
+  Object.assign(form, { name: u.name, login: u.login, papel: u.papel })
+  alvo.value = u
+  modo.value = 'editar'
+}
+
+function abrirSenha(u) {
+  limpar()
+  alvo.value = u
+  modo.value = 'senha'
+}
+
+function fechar() {
+  modo.value = null
+  alvo.value = null
+  limpar()
+}
+
+const tituloForm = computed(
+  () => ({ novo: 'Novo usuário', editar: `Editar ${alvo.value?.name ?? ''}`, senha: `Nova senha de ${alvo.value?.name ?? ''}` })[modo.value],
+)
+
+function validarSenhas() {
+  errors.password = form.password.length >= SENHA_MIN ? '' : `A senha deve ter ao menos ${SENHA_MIN} caracteres.`
+  errors.password2 = errors.password || form.password === form.password2 ? '' : 'As senhas não conferem.'
+  return !errors.password && !errors.password2
+}
+
+function validar() {
+  errors.geral = ''
+  if (modo.value === 'senha') return validarSenhas()
+  const login = normalizeLogin(form.login)
+  errors.name = form.name.trim() ? '' : 'Informe o nome.'
+  if (!login) errors.login = 'Informe o login.'
+  else if (!LOGIN_REGEX.test(login)) errors.login = 'Use de 2 a 40 letras minúsculas, números, ponto, hífen ou _ (sem espaços).'
+  else if (users.loginExists(login, alvo.value?.id)) errors.login = 'Este login já está em uso.'
+  else errors.login = ''
+  const senhaOk = modo.value === 'novo' ? validarSenhas() : true
+  return !errors.name && !errors.login && senhaOk
+}
+
+async function salvar() {
+  if (!validar()) return
+  salvando.value = true
+  try {
+    if (modo.value === 'novo') {
+      const u = await users.create({ name: form.name, login: form.login, password: form.password, papel: form.papel })
+      ui.notify(`Usuário ${u.login} criado.`)
+    } else if (modo.value === 'editar') {
+      const u = await users.update(alvo.value.id, { name: form.name, login: form.login, papel: form.papel })
+      ui.notify(`Usuário ${u.login} atualizado.`)
+    } else {
+      await users.resetPassword(alvo.value.id, form.password)
+      ui.notify(`Senha de ${alvo.value.login} redefinida.`)
+    }
+    fechar()
+  } catch (e) {
+    errors.geral = e.message
+  } finally {
+    salvando.value = false
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inativar / reativar
+// ---------------------------------------------------------------------------
+const toDeactivate = ref(null)
+
+async function inativar() {
+  const u = toDeactivate.value
+  toDeactivate.value = null
+  try {
+    await users.setActive(u.id, false)
+    ui.notify(`Usuário ${u.login} inativado.`)
+  } catch (e) {
+    ui.notify(e.message, 'error')
+  }
+}
+
+async function reativar(u) {
+  try {
+    await users.setActive(u.id, true)
+    ui.notify(`Usuário ${u.login} reativado.`)
+  } catch (e) {
+    ui.notify(e.message, 'error')
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Minha conta: trocar a própria senha
+// ---------------------------------------------------------------------------
+const minhaSenha = reactive({ aberto: false, nova: '', confirma: '', erro: '', salvando: false })
+
+async function trocarMinhaSenha() {
+  minhaSenha.erro =
+    minhaSenha.nova.length < SENHA_MIN
+      ? `A senha deve ter ao menos ${SENHA_MIN} caracteres.`
+      : minhaSenha.nova !== minhaSenha.confirma
+        ? 'As senhas não conferem.'
+        : ''
+  if (minhaSenha.erro) return
+  minhaSenha.salvando = true
+  const r = await auth.trocarMinhaSenha(minhaSenha.nova)
+  minhaSenha.salvando = false
+  if (!r.ok) {
+    minhaSenha.erro = r.error
+    return
+  }
+  Object.assign(minhaSenha, { aberto: false, nova: '', confirma: '', erro: '' })
+  ui.notify('Sua senha foi alterada.')
+}
+
+// ---------------------------------------------------------------------------
+// Clientes da ProntoSoft
+// ---------------------------------------------------------------------------
 async function atualizarClientes() {
   const ok = await clientes.atualizar({ forcar: true })
   if (ok) ui.notify(`Lista de clientes atualizada: ${milhar(clientes.total)} clientes.`)
   else ui.notify(`Não foi possível atualizar: ${clientes.erro}`, 'error')
-}
-
-const showForm = ref(false)
-const form = reactive({ name: '', login: '', password: '' })
-const errors = reactive({ name: '', login: '', password: '' })
-const toDeactivate = ref(null)
-
-function resetForm() {
-  form.name = form.login = form.password = ''
-  errors.name = errors.login = errors.password = ''
-}
-
-function abrirForm() {
-  resetForm()
-  showForm.value = true
-}
-
-function fecharForm() {
-  resetForm()
-  showForm.value = false
-}
-
-function validate() {
-  const login = normalizeLogin(form.login)
-  errors.name = form.name.trim() ? '' : 'Informe o nome.'
-  if (!login) errors.login = 'Informe o login.'
-  else if (!/^[a-z0-9._-]+$/.test(login)) errors.login = 'Use apenas letras, números, ponto, hífen ou _ (sem espaços).'
-  else if (users.loginExists(login)) errors.login = 'Este login já está em uso.'
-  else errors.login = ''
-  errors.password = form.password.length >= 4 ? '' : 'A senha deve ter ao menos 4 caracteres.'
-  return !errors.name && !errors.login && !errors.password
-}
-
-function criar() {
-  if (!validate()) return
-  const u = users.create({ ...form })
-  ui.notify(`Usuário ${u.login} criado.`)
-  fecharForm()
-}
-
-function pedirInativar(u) {
-  toDeactivate.value = u
-}
-
-function inativar() {
-  users.setActive(toDeactivate.value.id, false)
-  ui.notify(`Usuário ${toDeactivate.value.login} inativado.`)
-  toDeactivate.value = null
-}
-
-function reativar(u) {
-  users.setActive(u.id, true)
-  ui.notify(`Usuário ${u.login} reativado.`)
 }
 
 const initials = (name) =>
@@ -87,101 +183,186 @@ const initials = (name) =>
     <header class="page-header">
       <div>
         <h1>Configurações</h1>
-        <p>Gerencie quem tem acesso ao painel.</p>
+        <p>{{ auth.isAdmin ? 'Sua conta, usuários e integração com a ProntoSoft.' : 'Sua conta e integração com a ProntoSoft.' }}</p>
       </div>
     </header>
 
+    <!-- ===== Minha conta ===== -->
     <div class="section-head">
       <div>
-        <h2><AppIcon name="users" /> Usuários</h2>
-        <p class="muted">{{ users.activeCount }} ativos de {{ users.items.length }} cadastrados.</p>
+        <h2><AppIcon name="user" /> Minha conta</h2>
       </div>
-      <button v-if="!showForm" type="button" class="btn btn-primary" @click="abrirForm">
-        <AppIcon name="plus" />
-        <span>Novo usuário</span>
-      </button>
     </div>
-
-    <Transition name="slide">
-      <form v-if="showForm" class="card new-user" novalidate @submit.prevent="criar">
-        <div class="new-user-head">
-          <h2>Novo usuário</h2>
-          <button type="button" class="icon-btn" aria-label="Fechar" @click="fecharForm">
-            <AppIcon name="x" />
-          </button>
+    <div class="card conta">
+      <div class="conta-info">
+        <span class="avatar">{{ initials(auth.user?.name || '?') }}</span>
+        <div class="info">
+          <strong>{{ auth.user?.name }}</strong>
+          <span class="muted">@{{ auth.user?.login }} · {{ PAPEIS[auth.papel] }}</span>
         </div>
+        <button v-if="!minhaSenha.aberto" type="button" class="btn btn-sm btn-outline" @click="minhaSenha.aberto = true">
+          <AppIcon name="lock" /><span>Trocar minha senha</span>
+        </button>
+      </div>
 
-        <div class="form-grid">
+      <form v-if="minhaSenha.aberto" class="minha-senha" novalidate @submit.prevent="trocarMinhaSenha">
+        <div v-if="minhaSenha.erro" class="alert alert-error" role="alert">{{ minhaSenha.erro }}</div>
+        <div class="form-grid form-grid-2">
           <div class="field">
-            <label for="u-name">Nome</label>
-            <input id="u-name" v-model="form.name" class="input" :class="{ 'has-error': errors.name }" type="text" autocomplete="off" />
-            <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
+            <label for="ms-nova">Nova senha</label>
+            <input id="ms-nova" v-model="minhaSenha.nova" class="input" type="password" autocomplete="new-password" />
           </div>
           <div class="field">
-            <label for="u-login">Login</label>
-            <input
-              id="u-login"
-              v-model="form.login"
-              class="input"
-              :class="{ 'has-error': errors.login }"
-              type="text"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-            />
-            <span v-if="errors.login" class="field-error">{{ errors.login }}</span>
-          </div>
-          <div class="field">
-            <label for="u-pass">Senha</label>
-            <input
-              id="u-pass"
-              v-model="form.password"
-              class="input"
-              :class="{ 'has-error': errors.password }"
-              type="password"
-              autocomplete="new-password"
-            />
-            <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
+            <label for="ms-conf">Repita a nova senha</label>
+            <input id="ms-conf" v-model="minhaSenha.confirma" class="input" type="password" autocomplete="new-password" />
           </div>
         </div>
-
         <div class="form-actions">
-          <button type="button" class="btn btn-ghost" @click="fecharForm">Cancelar</button>
-          <button type="submit" class="btn btn-primary"><AppIcon name="save" /><span>Criar usuário</span></button>
+          <button type="button" class="btn btn-ghost" @click="Object.assign(minhaSenha, { aberto: false, nova: '', confirma: '', erro: '' })">
+            Cancelar
+          </button>
+          <button type="submit" class="btn btn-primary" :disabled="minhaSenha.salvando">
+            <AppIcon name="save" /><span>{{ minhaSenha.salvando ? 'Salvando…' : 'Salvar senha' }}</span>
+          </button>
         </div>
       </form>
-    </Transition>
+    </div>
 
-    <ul class="card user-list">
-      <li v-for="u in users.sorted" :key="u.id" class="user" :class="{ inactive: !u.active }">
-        <span class="avatar">{{ initials(u.name) }}</span>
-        <div class="info">
-          <strong>
-            {{ u.name }}
-            <span v-if="u.id === auth.user?.id" class="you">você</span>
-          </strong>
-          <span class="muted">@{{ u.login }}</span>
+    <!-- ===== Usuários (admin e suporte) ===== -->
+    <template v-if="auth.isAdmin">
+      <div class="section-head section-gap">
+        <div>
+          <h2><AppIcon name="users" /> Usuários</h2>
+          <p class="muted">
+            <template v-if="users.carregando && !users.items.length">Carregando…</template>
+            <template v-else>{{ users.activeCount }} ativos de {{ users.items.length }} cadastrados.</template>
+          </p>
         </div>
-        <span class="badge" :class="u.active ? 'badge-finalizado' : 'badge-inativo'">
-          {{ u.active ? 'Ativo' : 'Inativo' }}
-        </span>
-        <div class="user-action">
-          <button
-            v-if="u.active"
-            type="button"
-            class="btn btn-sm btn-danger-outline"
-            :disabled="u.id === auth.user?.id"
-            :title="u.id === auth.user?.id ? 'Você não pode inativar o próprio usuário' : ''"
-            @click="pedirInativar(u)"
-          >
-            <AppIcon name="ban" /><span>Inativar</span>
-          </button>
-          <button v-else type="button" class="btn btn-sm btn-outline" @click="reativar(u)">
-            <AppIcon name="restore" /><span>Reativar</span>
-          </button>
-        </div>
-      </li>
-    </ul>
+        <button v-if="!modo" type="button" class="btn btn-primary" @click="abrirNovo">
+          <AppIcon name="plus" />
+          <span>Novo usuário</span>
+        </button>
+      </div>
+
+      <div v-if="users.erro" class="alert alert-error" role="alert">
+        {{ users.erro }}
+        <button type="button" class="btn btn-sm btn-ghost" @click="users.carregar()">Tentar de novo</button>
+      </div>
+
+      <Transition name="slide">
+        <form v-if="modo" class="card new-user" novalidate @submit.prevent="salvar">
+          <div class="new-user-head">
+            <h2>{{ tituloForm }}</h2>
+            <button type="button" class="icon-btn" aria-label="Fechar" @click="fechar">
+              <AppIcon name="x" />
+            </button>
+          </div>
+
+          <div v-if="errors.geral" class="alert alert-error" role="alert">{{ errors.geral }}</div>
+
+          <div class="form-grid">
+            <template v-if="modo !== 'senha'">
+              <div class="field">
+                <label for="u-name">Nome</label>
+                <input id="u-name" v-model="form.name" class="input" :class="{ 'has-error': errors.name }" type="text" autocomplete="off" />
+                <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
+              </div>
+              <div class="field">
+                <label for="u-login">Login</label>
+                <input
+                  id="u-login"
+                  v-model="form.login"
+                  class="input"
+                  :class="{ 'has-error': errors.login }"
+                  type="text"
+                  autocomplete="off"
+                  autocapitalize="none"
+                  spellcheck="false"
+                />
+                <span v-if="errors.login" class="field-error">{{ errors.login }}</span>
+              </div>
+              <div v-if="papeisAtribuiveis.length > 1" class="field">
+                <label for="u-papel">Papel</label>
+                <select id="u-papel" v-model="form.papel" class="input">
+                  <option v-for="p in papeisAtribuiveis" :key="p" :value="p">{{ PAPEIS[p] }}</option>
+                </select>
+              </div>
+            </template>
+
+            <template v-if="modo !== 'editar'">
+              <div class="field">
+                <label for="u-pass">{{ modo === 'senha' ? 'Nova senha' : 'Senha' }}</label>
+                <input
+                  id="u-pass"
+                  v-model="form.password"
+                  class="input"
+                  :class="{ 'has-error': errors.password }"
+                  type="password"
+                  autocomplete="new-password"
+                />
+                <span v-if="errors.password" class="field-error">{{ errors.password }}</span>
+              </div>
+              <div class="field">
+                <label for="u-pass2">Repita a senha</label>
+                <input
+                  id="u-pass2"
+                  v-model="form.password2"
+                  class="input"
+                  :class="{ 'has-error': errors.password2 }"
+                  type="password"
+                  autocomplete="new-password"
+                />
+                <span v-if="errors.password2" class="field-error">{{ errors.password2 }}</span>
+              </div>
+            </template>
+          </div>
+
+          <p v-if="modo === 'novo' && papeisAtribuiveis.length === 1" class="muted nota">
+            O usuário será criado como <strong>operador</strong>: registra retiradas e entregas, mas não gerencia usuários nem exclui operações.
+          </p>
+
+          <div class="form-actions">
+            <button type="button" class="btn btn-ghost" @click="fechar">Cancelar</button>
+            <button type="submit" class="btn btn-primary" :disabled="salvando">
+              <AppIcon name="save" />
+              <span>{{ salvando ? 'Salvando…' : modo === 'novo' ? 'Criar usuário' : 'Salvar' }}</span>
+            </button>
+          </div>
+        </form>
+      </Transition>
+
+      <ul v-if="users.items.length" class="card user-list">
+        <li v-for="u in users.sorted" :key="u.id" class="user" :class="{ inactive: !u.active }">
+          <span class="avatar">{{ initials(u.name) }}</span>
+          <div class="info">
+            <strong>
+              {{ u.name }}
+              <span v-if="u.id === auth.user?.id" class="you">você</span>
+            </strong>
+            <span class="muted">@{{ u.login }} · {{ PAPEIS[u.papel] }}<template v-if="u.oculto"> · oculto</template></span>
+          </div>
+          <span class="badge" :class="u.active ? 'badge-finalizado' : 'badge-inativo'">
+            {{ u.active ? 'Ativo' : 'Inativo' }}
+          </span>
+          <div class="user-action">
+            <template v-if="podeGerenciar(u)">
+              <button type="button" class="btn btn-sm btn-ghost" title="Editar" @click="abrirEditar(u)">
+                <AppIcon name="edit" /><span>Editar</span>
+              </button>
+              <button type="button" class="btn btn-sm btn-ghost" title="Redefinir senha" @click="abrirSenha(u)">
+                <AppIcon name="lock" /><span>Senha</span>
+              </button>
+              <button v-if="u.active" type="button" class="btn btn-sm btn-danger-outline" @click="toDeactivate = u">
+                <AppIcon name="ban" /><span>Inativar</span>
+              </button>
+              <button v-else type="button" class="btn btn-sm btn-outline" @click="reativar(u)">
+                <AppIcon name="restore" /><span>Reativar</span>
+              </button>
+            </template>
+          </div>
+        </li>
+      </ul>
+    </template>
 
     <div class="section-head section-gap section-clientes">
       <div>
@@ -208,7 +389,7 @@ const initials = (name) =>
     <ConfirmDialog
       v-if="toDeactivate"
       title="Inativar usuário?"
-      :message="`${toDeactivate.name} (@${toDeactivate.login}) não conseguirá mais acessar o painel. Você pode reativá-lo depois.`"
+      :message="`${toDeactivate.name} (@${toDeactivate.login}) não conseguirá mais entrar no app. Você pode reativá-lo depois.`"
       confirm-label="Inativar"
       variant="danger"
       @confirm="inativar"
@@ -338,7 +519,7 @@ const initials = (name) =>
 
 .user {
   display: grid;
-  grid-template-columns: auto 1fr auto 130px;
+  grid-template-columns: auto 1fr auto auto;
   align-items: center;
   gap: 14px;
   padding: 14px 20px;
@@ -399,7 +580,40 @@ const initials = (name) =>
 
 .user-action {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: 6px;
+}
+
+/* ---------- Minha conta ---------- */
+.conta {
+  padding: 16px 20px;
+}
+
+.conta-info {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 14px;
+}
+
+.minha-senha {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.form-grid-2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.nota {
+  margin: 14px 0 0;
+  font-size: 0.86rem;
+}
+
+.alert {
+  margin-bottom: 14px;
 }
 
 /* ---------- Celular ---------- */
@@ -408,8 +622,21 @@ const initials = (name) =>
     padding: 16px;
   }
 
-  .form-grid {
+  .form-grid,
+  .form-grid-2 {
     grid-template-columns: 1fr;
+  }
+
+  .conta {
+    padding: 14px 16px;
+  }
+
+  .conta-info {
+    grid-template-columns: auto 1fr;
+  }
+
+  .conta-info .btn {
+    grid-column: 1 / -1;
   }
 
   .form-actions .btn {

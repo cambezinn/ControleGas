@@ -1,0 +1,14 @@
+{
+  "name": "controlegas-testes",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "banco": "node --test banco.test.mjs backup.test.mjs",
+    "preapp": "node app/compilar.mjs",
+    "app": "node --test --test-concurrency=3 \"app/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "playwright-core": "^1.66.1"
+  }
+}

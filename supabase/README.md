@@ -8,6 +8,7 @@ supabase/
 ├── functions/
 │   ├── _shared/         # utilidades comuns às funções
 │   └── admin-usuarios/  # criar/editar/inativar usuários (usa a chave de serviço)
+│   └── sync-clientes/   # copia os clientes da ProntoSoft (cron às 6h e botão "Atualizar clientes")
 └── config.jsonc         # configuração da CLI
 ```
 
@@ -17,6 +18,7 @@ supabase/
 npx supabase login                                   # uma vez, no seu terminal
 npx supabase db push --remote                        # aplica migrações novas
 npx supabase functions deploy admin-usuarios --use-api
+npx supabase functions deploy sync-clientes --use-api
 npx supabase db advisors --remote                    # revisão de segurança/desempenho
 ```
 

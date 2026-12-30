@@ -25,7 +25,6 @@ Aplicativo web para controle de retirada e entrega de cilindros de gás: registr
 ControleGas/
 ├── frontend/   # app Vue
 ├── supabase/   # migrações SQL e Edge Functions
-├── worker/     # intermediário da ProntoSoft usado só no desenvolvimento local (sai na etapa 4)
 └── docs/       # plano de migração para o Supabase
 ```
 
@@ -38,8 +37,6 @@ npm install
 npm run dev                  # https://localhost:5173
 ```
 
-Para as sugestões de clientes funcionarem localmente, rode também o Worker (`cd worker && npm run dev`).
-
 ## Status
 
-🚧 Migrando para o Supabase. Login e usuários já usam o Supabase; operações e clientes vêm nas próximas etapas ([plano](docs/plano-supabase.md)).
+🚧 Migrando para o Supabase. Login, usuários e clientes já usam o Supabase; as operações vêm na próxima etapa ([plano](docs/plano-supabase.md)).

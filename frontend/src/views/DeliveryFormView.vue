@@ -44,6 +44,20 @@ const extra = reactive({ versao: null, assinado: null })
 const protecao = useProtecaoFormulario(form, extra, salvando)
 const { recuperado, confirmandoSaida } = protecao
 
+/** Ponto de partida: a devolução anterior, se foi reaberta para correção; senão, os itens da retirada. */
+function preencher() {
+  const { reopened, pickup, versao } = op.value
+  const d = reopened?.delivery
+  Object.assign(form, {
+    at: toLocalInput(d?.at),
+    lines: formLinesFrom((d ?? pickup).lines),
+    notes: d?.notes ?? '',
+    signature: d?.signature ?? null,
+  })
+  extra.versao = versao
+  extra.assinado = d ? resumoAssinado({ clientName: reopened.clientName, at: d.at, lines: d.lines }) : null
+}
+
 async function carregar() {
   situacao.value = 'carregando'
   try {
@@ -52,9 +66,8 @@ async function carregar() {
       situacao.value = 'bloqueado'
       return
     }
-    // Começa com os mesmos itens da retirada; o usuário confirma ou ajusta o que foi devolvido.
-    form.lines = formLinesFrom(op.value.pickup.lines)
-    extra.versao = op.value.versao
+    if (op.value.reopened) await store.garantirAssinaturas(op.value)
+    preencher()
     protecao.iniciar((dados) => ({ ...dados, lines: formLinesFrom(dados.lines) }))
     if (extra.versao !== op.value.versao) mudou.value = op.value
     situacao.value = 'pronto'
@@ -66,8 +79,7 @@ async function carregar() {
 carregar()
 
 function descartarRascunho() {
-  Object.assign(form, { at: toLocalInput(), lines: formLinesFrom(op.value.pickup.lines), notes: '', signature: null })
-  extra.versao = op.value.versao
+  preencher()
   mudou.value = null
   erroSalvar.value = ''
   protecao.reiniciar()
@@ -75,7 +87,10 @@ function descartarRascunho() {
 
 /** Mostra a retirada como está agora; o que foi preenchido na devolução continua para conferência. */
 function verRetiradaAtual() {
+  const anterior = op.value.reopened?.delivery
   op.value = mudou.value
+  // A imagem da assinatura anterior já foi baixada: continua reconhecida como a mesma.
+  if (anterior && op.value.reopened?.delivery) op.value.reopened.delivery.signature = anterior.signature
   extra.versao = mudou.value.versao
   mudou.value = null
   window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -190,10 +205,14 @@ async function finalizar() {
       <header class="page-header">
         <div>
           <p class="eyebrow">Etapa 2 · Devolução dos cilindros cheios</p>
-          <h1>Registrar devolução</h1>
+          <h1>{{ op.reopened ? 'Corrigir devolução' : 'Registrar devolução' }}</h1>
         </div>
         <span class="protocol protocol-d">{{ protocolD(op.number) }}</span>
       </header>
+
+      <p v-if="op.reopened" class="alert alert-warning reaberta">
+        <strong>Reaberta por {{ op.reopened.by }} em {{ formatDateTime(op.reopened.at) }}.</strong> Motivo: {{ op.reopened.reason }}
+      </p>
 
       <!-- Dados da retirada original -->
       <section class="card origin">
@@ -238,7 +257,9 @@ async function finalizar() {
 
           <div class="field span-all">
             <span id="lines-label" class="label">Cilindros devolvidos (cheios)</span>
-            <p class="muted hint">Já vem com os itens da retirada. Confira e ajuste o que foi devolvido de fato.</p>
+            <p class="muted hint">
+              Já vem com os itens da {{ op.reopened ? 'devolução anterior' : 'retirada' }}. Confira e ajuste o que foi devolvido de fato.
+            </p>
             <LinesEditor ref="editor" v-model="form.lines" :error="errors.lines" labelledby="lines-label" />
             <p v-if="differs && !errors.lines" class="alert alert-warning diff">
               Os itens ou quantidades estão diferentes da retirada {{ protocolR(op.number) }}. Se for isso mesmo,
@@ -308,6 +329,12 @@ async function finalizar() {
 .page-header .protocol {
   padding: 6px 14px;
   font-size: 1rem;
+}
+
+.reaberta {
+  margin: 0 0 18px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .origin {

@@ -13,10 +13,12 @@ import { lineKey, makeLine } from '@/utils/gases'
  * Ler é direto nas tabelas operacoes/etapas (RLS); gravar passa pelas funções do banco (RPC),
  * que conferem as regras. As assinaturas são PNGs no bucket privado "assinaturas".
  *
- * Operação: { number, versao, clientName, prontosoftId, address, status, pickup, delivery }
+ * Operação: { number, versao, clientName, prontosoftId, address, status, pickup, delivery, reopened }
+ * reopened: { at, by, reason, clientName, delivery } enquanto um administrador reabriu e a correção não foi finalizada.
  * versao: aumenta a cada gravação; o banco recusa salvar por cima de uma versão que a pessoa não viu.
  * prontosoftId: código do cliente na ProntoSoft (null se o nome foi digitado e não escolhido da lista).
- * Etapa: { at, lines, notes, signaturePath, signature, signedAt, by, byId, issuedAt, updatedAt, signatureDroppedAt }
+ * Etapa: { at, lines, notes, signaturePath, signature, signedAt, by, byId, issuedAt, updatedAt, signatureDroppedAt, correctedAt }
+ *   correctedAt: devolução refeita depois de reaberta (substitui um comprovante anterior).
  *   signatureDroppedAt: a assinatura deixou de valer porque a retirada mudou depois de assinada.
  *   signature (data URL) só vem preenchida depois de garantirAssinaturas().
  * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade (src/utils/gases.js).
@@ -32,8 +34,8 @@ const CONFLITO = 'CG409' // a operação mudou desde que foi aberta
 const BUCKET = 'assinaturas'
 const TEMPO_MS = 20_000
 const CAMPOS =
-  'numero, versao, cliente_nome, prontosoft_id, endereco, status, ' +
-  'etapas(tipo, data, linhas, observacao, assinatura_path, assinado_em, registrado_por, registrado_por_nome, emitido_em, atualizado_em, assinatura_invalidada_em)'
+  'numero, versao, cliente_nome, prontosoft_id, endereco, status, reabertura, ' +
+  'etapas(tipo, data, linhas, observacao, assinatura_path, assinado_em, registrado_por, registrado_por_nome, emitido_em, atualizado_em, assinatura_invalidada_em, corrigido_em)'
 
 const pad4 = (n) => String(n).padStart(4, '0')
 export const protocolR = (number) => `R-${pad4(number)}`
@@ -72,7 +74,7 @@ const mesmoConteudo = (op, campos) =>
   op.pickup.notes === campos.notes.trim()
 
 /** Limites de texto dos formulários (os mesmos do banco). */
-export const LIMITES = { cliente: 200, endereco: 300, observacao: 2000 }
+export const LIMITES = { cliente: 200, endereco: 300, observacao: 2000, motivo: 500 }
 
 /** Problema com a data de uma etapa, ou '' (o banco confere de novo). etapa: "retirada" | "devolução". */
 export function erroDeData(at, etapa) {
@@ -156,6 +158,7 @@ function daEtapa(e) {
     issuedAt: iso(e.emitido_em),
     updatedAt: iso(e.atualizado_em),
     signatureDroppedAt: iso(e.assinatura_invalidada_em),
+    correctedAt: iso(e.corrigido_em),
   }
 }
 
@@ -169,6 +172,13 @@ function daOperacao(o) {
     status: o.status,
     pickup: daEtapa(o.etapas.find((e) => e.tipo === 'R')),
     delivery: daEtapa(o.etapas.find((e) => e.tipo === 'D')),
+    reopened: o.reabertura && {
+      at: iso(o.reabertura.em),
+      by: o.reabertura.por,
+      reason: o.reabertura.motivo,
+      clientName: o.reabertura.cliente_nome,
+      delivery: daEtapa(o.reabertura.devolucao),
+    },
   }
 }
 
@@ -309,7 +319,7 @@ export const useOperationsStore = defineStore('operations', {
     /** Baixa as assinaturas da operação que ainda não estão em memória. Lança erro se alguma falhar. */
     async garantirAssinaturas(op) {
       await Promise.all(
-        [op.pickup, op.delivery].map(async (etapa) => {
+        [op.pickup, op.delivery, op.reopened?.delivery].map(async (etapa) => {
           if (etapa?.signaturePath && !etapa.signature) etapa.signature = await baixarAssinatura(etapa.signaturePath)
         }),
       )
@@ -359,7 +369,9 @@ export const useOperationsStore = defineStore('operations', {
 
     /** Etapa 2: registra a devolução dos cilindros cheios (protocolo D) e conclui a operação. */
     async registerDelivery(op, { at, lines, notes, signature }) {
-      const p_assinatura_path = await enviarAssinatura(signature, `D${op.number}`)
+      const anterior = op.reopened?.delivery
+      const mesma = Boolean(signature) && signature === anterior?.signature
+      const p_assinatura_path = mesma ? anterior.signaturePath : await enviarAssinatura(signature, `D${op.number}`)
       try {
         await pedir(
           supabase.rpc('registrar_entrega', {
@@ -396,6 +408,23 @@ export const useOperationsStore = defineStore('operations', {
       if (atual && ehNossa(atual)) return
       const mudou = erro.codigo === CONFLITO || atual?.status === 'concluida'
       throw new ErroOperacao(erro.message, { codigo: erro.codigo, atual: mudou ? atual : null })
+    },
+
+    /** Reabre uma operação concluída para corrigir a devolução (só admin, com a própria senha). O número não muda. */
+    async reabrir(op, { motivo, senha }) {
+      const auth = useAuthStore()
+      const p_motivo = motivo.trim()
+      await auth.comSenha(senha, async (conexao) => {
+        try {
+          await pedir(conexao.rpc('reabrir_operacao', { p_numero: op.number, p_motivo, p_versao: op.versao }))
+        } catch (e) {
+          await this.conferirConflito(
+            e,
+            op.number,
+            ({ reopened: r, versao }) => versao === op.versao + 1 && r?.by === auth.user?.name && r.reason === p_motivo,
+          )
+        }
+      })
     },
 
     /** Exclui uma operação que ainda aguarda devolução (só admin). O número não volta a ser usado. */

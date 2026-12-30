@@ -12,3 +12,9 @@ if (!url || !key) {
 export const supabase = createClient(url, key, {
   auth: { persistSession: true, autoRefreshToken: true },
 })
+
+/** Conexão à parte, só na memória: serve para conferir a senha sem mexer na sessão de quem está usando o app. */
+export const conexaoTemporaria = () =>
+  createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'controlegas-confirmacao' },
+  })

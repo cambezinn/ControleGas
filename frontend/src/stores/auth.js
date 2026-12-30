@@ -1,5 +1,5 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { supabase } from '@/lib/supabase'
+import { conexaoTemporaria, supabase } from '@/lib/supabase'
 import { apagarRascunhos } from '@/utils/rascunhos'
 
 /*
@@ -17,6 +17,15 @@ export const SESSAO_EXPIRADA = 'Sua sessão expirou. Entre novamente para contin
 const ACESSO_ENCERRADO = 'Seu acesso foi encerrado. Procure o administrador.'
 
 const ehFalhaDeRede = (e) => e?.name === 'AuthRetryableFetchError' || !(e?.code || e?.status)
+
+/** Mensagem para uma senha recusada. */
+function erroDeSenha(error, invalida) {
+  if (error.code === 'user_banned') return 'Este usuário está inativo. Procure o administrador.'
+  if (error.code === 'invalid_credentials' || error.status === 400) return invalida
+  if (error.status === 429) return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.'
+  if (ehFalhaDeRede(error)) return 'Sem conexão com o servidor. Verifique a internet e tente novamente.'
+  return ''
+}
 
 function comLimite(promessa) {
   let timer
@@ -109,13 +118,7 @@ export const useAuthStore = defineStore('auth', {
 
       const { data, error } = await supabase.auth.signInWithPassword({ email: `${l}@${DOMINIO_LOGIN}`, password })
       if (error) {
-        if (error.code === 'user_banned') return { ok: false, error: 'Este usuário está inativo. Procure o administrador.' }
-        if (error.code === 'invalid_credentials' || error.status === 400) {
-          return { ok: false, error: 'Usuário ou senha inválidos.' }
-        }
-        if (error.status === 429) return { ok: false, error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' }
-        if (ehFalhaDeRede(error)) return { ok: false, error: 'Sem conexão com o servidor. Verifique a internet e tente novamente.' }
-        return { ok: false, error: 'Não foi possível entrar. Tente novamente.' }
+        return { ok: false, error: erroDeSenha(error, 'Usuário ou senha inválidos.') || 'Não foi possível entrar. Tente novamente.' }
       }
 
       try {
@@ -147,6 +150,26 @@ export const useAuthStore = defineStore('auth', {
       if (descartar) apagarRascunhos()
       // "local" apaga a sessão do aparelho antes de avisar o servidor: funciona sem internet.
       await supabase.auth.signOut({ scope: 'local' }).catch((e) => console.error(e))
+    },
+
+    /**
+     * Confere a senha de quem está usando e executa fn com uma conexão recém-autenticada: é nela que o
+     * banco vê que a senha foi digitada agora. Lança erro com a mensagem para a tela.
+     */
+    async comSenha(password, fn) {
+      const conexao = conexaoTemporaria()
+      let r
+      try {
+        r = await comLimite(conexao.auth.signInWithPassword({ email: `${this.perfil.login}@${DOMINIO_LOGIN}`, password }))
+      } catch (e) {
+        r = { error: e }
+      }
+      if (r.error) throw new Error(erroDeSenha(r.error, 'Senha incorreta.') || 'Não foi possível conferir a senha. Tente novamente.')
+      try {
+        return await fn(conexao)
+      } finally {
+        conexao.auth.signOut({ scope: 'local' }).catch((e) => console.error(e))
+      }
     },
 
     /** Troca a senha do próprio usuário. */

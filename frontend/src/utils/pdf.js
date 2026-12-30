@@ -184,6 +184,11 @@ function montarPdf(doc, op, kind, logo) {
   if (kind === 'R') value(stage.by || '—', M + col * 2, y, col - 4)
   else value(`${protocolR(op.number)} de ${formatDate(op.pickup.at)}`, M + col * 2, y, col - 4)
   y += 11
+  if (stage.correctedAt) {
+    font('bold', 10)
+    doc.text(`Corrigido em ${formatDateTime(stage.correctedAt)}. Substitui o comprovante ${protocol} anterior.`, M, y)
+    y += 9
+  }
 
   // ---------- Tabela de cilindros ----------
   font('bold', 11, NAVY)

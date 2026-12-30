@@ -10,6 +10,7 @@ import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LinesTable from '@/components/LinesTable.vue'
+import ReabrirDialog from '@/components/ReabrirDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -99,6 +100,21 @@ async function excluir() {
   }
 }
 
+const reabrindo = ref(false)
+
+function aoReabrir() {
+  reabrindo.value = false
+  ui.notify(`Operação ${protocolR(op.value.number)} reaberta.`)
+  router.push({ name: 'entrega-registrar', params: { numero: op.value.number } })
+}
+
+/** Outra pessoa mudou a operação antes: mostra como está agora. */
+function mudouAntes(mensagem) {
+  reabrindo.value = false
+  ui.notify(mensagem, 'error')
+  carregar()
+}
+
 // Etapas exibidas lado a lado (computador) ou uma abaixo da outra (celular).
 const stages = computed(() => {
   const o = op.value
@@ -182,12 +198,17 @@ const stages = computed(() => {
           <!-- Devolução ainda não registrada -->
           <div v-if="!s.data" class="pending-body">
             <AppIcon name="cylinder" />
-            <p>
+            <p v-if="op.reopened" class="reaberta">
+              <strong>Reaberta por {{ op.reopened.by }} em {{ formatDateTime(op.reopened.at) }}.</strong><br />
+              Motivo: {{ op.reopened.reason }}<br />
+              <span class="muted">Corrija e finalize para gerar um novo comprovante {{ s.protocol }}. O anterior deixa de valer.</span>
+            </p>
+            <p v-else>
               <strong>Aguardando devolução dos cilindros cheios.</strong><br />
               <span class="muted">Ao registrar, o comprovante {{ s.protocol }} é gerado e a operação é concluída.</span>
             </p>
             <RouterLink :to="{ name: 'entrega-registrar', params: { numero: op.number } }" class="btn btn-success">
-              <AppIcon name="check" /><span>Registrar devolução</span>
+              <AppIcon name="check" /><span>{{ op.reopened ? 'Corrigir devolução' : 'Registrar devolução' }}</span>
             </RouterLink>
           </div>
 
@@ -200,6 +221,10 @@ const stages = computed(() => {
               <div v-if="s.data.by">
                 <dt>Registrado por</dt>
                 <dd>{{ s.data.by }}</dd>
+              </div>
+              <div v-if="s.data.correctedAt">
+                <dt>Corrigida em</dt>
+                <dd>{{ formatDateTime(s.data.correctedAt) }}</dd>
               </div>
             </dl>
 
@@ -232,12 +257,15 @@ const stages = computed(() => {
                 <AppIcon name="print" />
                 <span>{{ printing === s.kind ? 'Gerando…' : `Comprovante ${s.kind}` }}</span>
               </button>
+              <button v-if="s.kind === 'D' && auth.isAdmin" type="button" class="btn btn-ghost push" @click="reabrindo = true">
+                <AppIcon name="restore" /><span>Reabrir</span>
+              </button>
               <template v-if="s.kind === 'R' && waiting">
                 <RouterLink :to="{ name: 'retirada-editar', params: { numero: op.number } }" class="btn btn-ghost">
                   <AppIcon name="edit" /><span>Editar</span>
                 </RouterLink>
                 <button
-                  v-if="auth.isAdmin"
+                  v-if="auth.isAdmin && !op.reopened"
                   type="button"
                   class="btn btn-danger-outline push"
                   :disabled="excluindo"
@@ -252,6 +280,7 @@ const stages = computed(() => {
       </div>
     </template>
 
+    <ReabrirDialog v-if="reabrindo" :op="op" @reaberta="aoReabrir" @mudou="mudouAntes" @cancel="reabrindo = false" />
     <ConfirmDialog
       v-if="confirmDelete"
       title="Excluir operação?"
@@ -454,6 +483,7 @@ const stages = computed(() => {
 
 .pending-body p {
   margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .not-found {

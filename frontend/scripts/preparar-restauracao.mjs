@@ -111,35 +111,35 @@ on conflict (id) do update
   set nome = excluded.nome, login = excluded.login, papel = excluded.papel,
       ativo = excluded.ativo, oculto = excluded.oculto, criado_em = excluded.criado_em;
 
-insert into public.operacoes (numero, cliente_nome, prontosoft_id, endereco, status, criado_por, criado_em, versao, chave)
+insert into public.operacoes (numero, cliente_nome, prontosoft_id, endereco, status, criado_por, criado_em, versao, chave, reabertura)
 overriding system value
-select o.numero, o.cliente_nome, o.prontosoft_id, o.endereco, o.status, c.id_novo, o.criado_em, o.versao, o.chave
+select o.numero, o.cliente_nome, o.prontosoft_id, o.endereco, o.status, c.id_novo, o.criado_em, o.versao, o.chave, o.reabertura
   from _backup b
   cross join lateral jsonb_to_recordset(b.dados)
     as o(numero bigint, cliente_nome text, prontosoft_id bigint, endereco text, status text, criado_por uuid,
-         criado_em timestamptz, versao integer, chave uuid)
+         criado_em timestamptz, versao integer, chave uuid, reabertura jsonb)
   left join _contas c on c.id_antigo = o.criado_por
  where b.parte = 'operacoes';
 
 insert into public.etapas (operacao_numero, tipo, data, linhas, observacao, assinatura_path, assinado_em, registrado_por,
-                           registrado_por_nome, emitido_em, atualizado_em, assinatura_invalidada_em)
+                           registrado_por_nome, emitido_em, atualizado_em, assinatura_invalidada_em, corrigido_em)
 select e.operacao_numero, e.tipo, e.data, e.linhas, e.observacao, e.assinatura_path, e.assinado_em, c.id_novo,
-       e.registrado_por_nome, e.emitido_em, e.atualizado_em, e.assinatura_invalidada_em
+       e.registrado_por_nome, e.emitido_em, e.atualizado_em, e.assinatura_invalidada_em, e.corrigido_em
   from _backup b
   cross join lateral jsonb_to_recordset(b.dados)
     as e(operacao_numero bigint, tipo text, data timestamptz, linhas jsonb, observacao text, assinatura_path text,
          assinado_em timestamptz, registrado_por uuid, registrado_por_nome text, emitido_em timestamptz,
-         atualizado_em timestamptz, assinatura_invalidada_em timestamptz)
+         atualizado_em timestamptz, assinatura_invalidada_em timestamptz, corrigido_em timestamptz)
   left join _contas c on c.id_antigo = e.registrado_por
  where b.parte = 'etapas';
 
 -- "dados" volta exatamente como era, inclusive os identificadores antigos das contas.
-insert into public.operacoes_historico (id, operacao_numero, acao, dados, alterado_por, alterado_por_nome, criado_em)
+insert into public.operacoes_historico (id, operacao_numero, acao, dados, alterado_por, alterado_por_nome, criado_em, motivo)
 overriding system value
-select h.id, h.operacao_numero, h.acao, h.dados, c.id_novo, h.alterado_por_nome, h.criado_em
+select h.id, h.operacao_numero, h.acao, h.dados, c.id_novo, h.alterado_por_nome, h.criado_em, coalesce(h.motivo, '')
   from _backup b
   cross join lateral jsonb_to_recordset(b.dados)
-    as h(id bigint, operacao_numero bigint, acao text, dados jsonb, alterado_por uuid, alterado_por_nome text, criado_em timestamptz)
+    as h(id bigint, operacao_numero bigint, acao text, dados jsonb, alterado_por uuid, alterado_por_nome text, criado_em timestamptz, motivo text)
   left join _contas c on c.id_antigo = h.alterado_por
  where b.parte = 'historico';
 

@@ -327,7 +327,7 @@ describe('exclusão, histórico e permissões', () => {
         from pg_proc where pronamespace = 'public'::regnamespace`)
     assert.deepEqual(rows.filter((r) => r.anon).map((r) => r.proname), [])
     assert.deepEqual(rows.filter((r) => r.logado).map((r) => r.proname).sort(), [
-      'clientes_lista', 'clientes_versao', 'criar_retirada', 'editar_retirada', 'excluir_operacao', 'exportar_backup', 'meu_papel', 'registrar_entrega',
+      'clientes_lista', 'clientes_versao', 'criar_retirada', 'editar_retirada', 'excluir_operacao', 'exportar_backup', 'meu_papel', 'reabrir_operacao', 'registrar_entrega',
     ])
     await assert.rejects(criar({}, null), { code: '42501' })
   })
@@ -346,6 +346,87 @@ describe('exclusão, histórico e permissões', () => {
     } finally {
       await b.db.query('update perfis set ativo = true where id = $1', [operador])
     }
+  })
+})
+
+describe('reabertura', () => {
+  const senhaHa = (segundos) => ({ amr: [{ method: 'password', timestamp: Math.floor(Date.now() / 1000) - segundos }] })
+  const reabrir = async (n, { uid = admin, jwt = senhaHa(5), motivo = 'Quantidade errada', versao } = {}) =>
+    b.rpc(uid, 'reabrir_operacao', { p_numero: n, p_motivo: motivo, p_versao: versao ?? (await op(n)).versao }, jwt)
+  const concluida = async (m = {}) => {
+    const n = await criar()
+    await entregar(n, { p_data: DATA_D, ...m })
+    return n
+  }
+  const DATA_D = ha(60)
+
+  test('só administrador, com a senha digitada há pouco e um motivo', async () => {
+    const n = await concluida()
+    const antes = await op(n)
+    await assert.rejects(reabrir(n, { uid: operador }), erro('42501', /Só administradores/))
+    for (const jwt of [{}, senhaHa(301), { amr: ['password'] }, { amr: 'password' }, { amr: [{ method: 'otp', timestamp: Date.now() / 1000 }] }]) {
+      await assert.rejects(reabrir(n, { jwt }), erro('42501', /Digite sua senha/), JSON.stringify(jwt))
+    }
+    await assert.rejects(reabrir(n, { motivo: '  ' }), invalido(/motivo/))
+    await assert.rejects(reabrir(n, { motivo: 'x'.repeat(501) }), invalido(/longo demais/))
+    await assert.rejects(reabrir(n, { versao: 1 }), erro('CG409', /alterada/))
+    assert.deepEqual(await op(n), antes)
+    assert.equal((await historico(n)).length, 0)
+    await assert.rejects(reabrir(await criar()), invalido(/Só operações concluídas/))
+  })
+
+  test('guarda a devolução anterior no histórico e volta a aguardar, com o mesmo número', async () => {
+    const s = await assinatura()
+    const n = await concluida({ p_assinatura_path: s })
+    const d = await etapa(n, 'D')
+    await reabrir(n)
+    const o = await op(n)
+    assert.equal(o.status, 'aguardando')
+    assert.equal(await etapa(n, 'D'), undefined)
+    const [h] = await historico(n)
+    assert.deepEqual([h.acao, h.motivo, h.alterado_por_nome], ['reabertura', 'Quantidade errada', 'Chefe'])
+    const guardada = h.dados.etapas.find((e) => e.tipo === 'D')
+    assert.equal(guardada.assinatura_path, s)
+    assert.deepEqual(guardada.linhas, d.linhas)
+    await assert.rejects(b.rpc(admin, 'excluir_operacao', { p_numero: n }), invalido(/reabertas não podem/))
+    await assert.rejects(reabrir(n), invalido(/Só operações concluídas/))
+
+    // Só a observação mudou: a assinatura continua, com a data em que foi colhida.
+    await entregar(n, { p_data: DATA_D, p_observacao: 'corrigida', p_assinatura_path: s })
+    const nova = await etapa(n, 'D')
+    assert.equal(nova.assinatura_path, s)
+    assert.deepEqual(nova.assinado_em, d.assinado_em)
+    assert.ok(nova.corrigido_em)
+    assert.deepEqual([(await op(n)).status, (await op(n)).reabertura], ['concluida', null])
+  })
+
+  test('mudou cilindro, data ou cliente: a assinatura anterior não vale', async () => {
+    for (const mudar of [{ p_linhas: [linha('co2', 2.5, 9)] }, { p_data: ha(30) }, 'cliente']) {
+      const s = await assinatura()
+      const n = await concluida({ p_assinatura_path: s })
+      await reabrir(n)
+      if (mudar === 'cliente') await editar(n, { p_cliente_nome: 'Outro Bar' })
+      await entregar(n, { p_data: DATA_D, p_assinatura_path: s, ...(mudar === 'cliente' ? {} : mudar) })
+      const e = await etapa(n, 'D')
+      assert.deepEqual([e.assinatura_path, e.assinado_em], [null, null], JSON.stringify(mudar))
+    }
+  })
+
+  test('assinatura nova é aceita; a de outra operação não', async () => {
+    const alheia = await assinatura()
+    await concluida({ p_assinatura_path: alheia })
+    const n = await concluida({ p_assinatura_path: await assinatura() })
+    await reabrir(n)
+    await assert.rejects(entregar(n, { p_assinatura_path: alheia }), invalido(/já foi usada/))
+    const nova = await assinatura()
+    await entregar(n, { p_assinatura_path: nova })
+    assert.equal((await etapa(n, 'D')).assinatura_path, nova)
+    await reabrir(n, { motivo: 'De novo' })
+    assert.equal((await historico(n)).length, 2, 'dá para reabrir mais de uma vez')
+  })
+
+  test('devolução comum não é marcada como corrigida', async () => {
+    assert.equal((await etapa(await concluida(), 'D')).corrigido_em, null)
   })
 })
 

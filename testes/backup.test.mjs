@@ -29,6 +29,10 @@ await a.rpc(suporte, 'editar_retirada', {
 })
 await retirada('Excluída', { p_assinatura_path: await png('x3.png') })
 await a.rpc(admin, 'excluir_operacao', { p_numero: 3 })
+// Uma reaberta e ainda não finalizada: a devolução anterior só existe na reabertura e no histórico.
+await retirada('Reaberta')
+await a.rpc(operador, 'registrar_entrega', { p_numero: 4, p_data: '2026-12-21T10:00:00Z', p_linhas: L(2), p_observacao: '', p_assinatura_path: await png('d4.png') })
+await a.rpc(admin, 'reabrir_operacao', { p_numero: 4, p_motivo: DIFICIL, p_versao: 2 }, { amr: [{ method: 'password', timestamp: Date.now() / 1000 }] })
 await a.db.query('select public.clientes_substituir($1)', [JSON.stringify([[7, "Bar D'Água", 'Bar', 'Campinas', 'SP'], [9, 'Outro', '', '', '']])])
 
 const empacotar = (dados, mudar = () => {}) => {
@@ -52,9 +56,9 @@ test('só administradores geram; a função não grava nada', async () => {
 
 test('conteúdo: tudo o que é preciso, com assinaturas antigas e excluídas, sem senhas', async () => {
   const d = await exportar(a, admin)
-  assert.deepEqual([d.operacoes.length, d.etapas.length, d.historico.length, d.clientes.length], [2, 3, 3, 2])
-  assert.deepEqual(d.assinaturas.map((x) => x.nome), ['d1.png', 'r1.png', 'r1b.png', 'x3.png'])
-  assert.equal(d.ultimo_numero, 3, 'conta a operação excluída')
+  assert.deepEqual([d.operacoes.length, d.etapas.length, d.historico.length, d.clientes.length], [3, 4, 4, 2])
+  assert.deepEqual(d.assinaturas.map((x) => x.nome), ['d1.png', 'd4.png', 'r1.png', 'r1b.png', 'x3.png'])
+  assert.equal(d.ultimo_numero, 4, 'conta a operação excluída')
   assert.deepEqual(d.contas.map((c) => c.login), ['admin', 'operador'], 'mesma visibilidade da tela de usuários')
   assert.equal((await exportar(a, suporte)).contas.length, 3)
   assert.doesNotMatch(JSON.stringify(d), /password|senha|token|secret/i)
@@ -80,11 +84,11 @@ test('ida e volta: banco novo fica igual e a numeração continua', async () => 
   assert.notEqual(depois.contas[0].id, antes.contas[0].id)
   assert.equal(await b.rpc(ids.operador, 'criar_retirada', {
     p_cliente_nome: 'Nova', p_prontosoft_id: null, p_endereco: '', p_data: '2026-12-22T10:00:00Z', p_linhas: L(1), p_observacao: '', p_assinatura_path: '',
-  }).then(Number), 4, 'o número da excluída não volta')
+  }).then(Number), 5, 'o número da excluída não volta')
   // Rodar de novo, agora com dados: recusa e não muda nada.
   await assert.rejects(b.db.exec(sqlDeRestauracao(backup)), /já tem operações/)
   await b.db.exec('rollback')
-  assert.equal((await b.db.query('select count(*)::int as n from public.operacoes')).rows[0].n, 3)
+  assert.equal((await b.db.query('select count(*)::int as n from public.operacoes')).rows[0].n, 4)
 })
 
 test('backup de administrador: conta que ele não vê volta sem vínculo, com o nome', async () => {
@@ -92,8 +96,19 @@ test('backup de administrador: conta que ele não vê volta sem vínculo, com o 
   const ids = await esvaziar(b.db, ['admin', 'operador'])
   await b.db.exec(sqlDeRestauracao(lerBackup(empacotar(await exportar(a, admin)))))
   const { rows } = await b.db.query('select alterado_por, alterado_por_nome from public.operacoes_historico order by id')
-  assert.deepEqual(rows.map((r) => r.alterado_por), [ids.operador, null, ids.admin])
+  assert.deepEqual(rows.map((r) => r.alterado_por), [ids.operador, null, ids.admin, ids.admin])
   assert.equal(rows[1].alterado_por_nome, 'Suporte')
+})
+
+test('backup gerado antes de existir a reabertura continua restaurando', async () => {
+  const d = await exportar(a, admin)
+  for (const x of d.operacoes) delete x.reabertura
+  for (const x of d.etapas) delete x.corrigido_em
+  for (const x of d.historico) delete x.motivo
+  const b = await abrirBanco()
+  await esvaziar(b.db, ['admin', 'operador'])
+  await b.db.exec(sqlDeRestauracao(lerBackup(empacotar(d))))
+  assert.equal((await b.db.query("select count(*)::int as n from public.operacoes_historico where motivo = ''")).rows[0].n, d.historico.length)
 })
 
 test('faltando uma conta, recusa, diz qual e não grava nada', async () => {

@@ -31,6 +31,8 @@ const BASE = `
   create table auth.users (id uuid primary key, email text);
   create function auth.uid() returns uuid language sql stable
     as $$ select nullif(current_setting('teste.uid', true), '')::uuid $$;
+  create function auth.jwt() returns jsonb language sql stable
+    as $$ select coalesce(nullif(current_setting('teste.jwt', true), ''), '{}')::jsonb $$;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
   create table storage.objects (bucket_id text, name text, primary key (bucket_id, name));
   alter table storage.objects enable row level security;
@@ -59,20 +61,20 @@ export async function abrirBanco({ ate = null } = {}) {
   }
 
   /** Executa fn em uma transação como o usuário (ou anon, se uid for nulo), com o RLS valendo. */
-  const como = (uid, fn) =>
+  const como = (uid, fn, jwt = {}) =>
     db.transaction(async (t) => {
-      await t.query("select set_config('teste.uid', $1, true)", [uid ?? ''])
+      await t.query("select set_config('teste.uid', $1, true), set_config('teste.jwt', $2, true)", [uid ?? '', JSON.stringify(jwt)])
       await t.exec(`set local role ${uid ? 'authenticated' : 'anon'}`)
       return fn(t)
     })
 
   /** Chama uma função do banco com parâmetros nomeados, como o supabase.rpc(). */
-  const rpc = (uid, nome, params = {}) =>
+  const rpc = (uid, nome, params = {}, jwt = {}) =>
     como(uid, async (t) => {
       const chaves = Object.keys(params)
       const args = chaves.map((k, i) => `${k} => $${i + 1}`).join(', ')
       return (await t.query(`select public.${nome}(${args}) as v`, chaves.map((k) => params[k]))).rows[0].v
-    })
+    }, jwt)
 
   return { db, aplicar, como, rpc }
 }
@@ -141,22 +143,24 @@ export async function iniciarServidor({ dist = null, porta = 0, funcoes = {} } =
     id, aud: 'authenticated', role: 'authenticated', email: 'teste@controlegas.invalid',
     app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString(),
   })
-  const sessao = (id) => {
+  // senhaEm: quando a senha foi digitada (segundos). Renovar a sessão mantém a hora original.
+  const sessao = (id, senhaEm) => {
     const exp = Math.floor(Date.now() / 1000) + 3600
-    const token = `${base64({ alg: 'HS256', typ: 'JWT' })}.${base64({ sub: id, exp, role: 'authenticated' })}.teste`
-    return { access_token: token, refresh_token: `r-${id}`, token_type: 'bearer', expires_in: 3600, expires_at: exp, user: usuario(id) }
+    const token = `${base64({ alg: 'HS256', typ: 'JWT' })}.${base64({ sub: id, exp, role: 'authenticated', amr: [{ method: 'password', timestamp: senhaEm }] })}.teste`
+    return { access_token: token, refresh_token: `r-${senhaEm}-${id}`, token_type: 'bearer', expires_in: 3600, expires_at: exp, user: usuario(id) }
   }
-  const uidDoToken = (req) => {
+  const tokenDe = (req) => {
     try {
-      return JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url')).sub ?? null
+      return JSON.parse(Buffer.from(req.headers.authorization.split('.')[1], 'base64url'))
     } catch {
-      return null
+      return {}
     }
   }
 
   async function autenticar(corpo, tipo) {
     let id
-    if (tipo === 'refresh_token') id = corpo.refresh_token?.replace(/^r-/, '')
+    let senhaEm = Math.floor(Date.now() / 1000)
+    if (tipo === 'refresh_token') [, senhaEm, id] = corpo.refresh_token?.match(/^r-(\d+)-(.+)$/) ?? []
     else {
       const login = corpo.email?.split('@')[0]
       id = corpo.password === SENHA ? (await db.query('select id from public.perfis where login = $1', [login])).rows[0]?.id : null
@@ -164,13 +168,14 @@ export async function iniciarServidor({ dist = null, porta = 0, funcoes = {} } =
     if (!id) throw new ErroHttp(400, { code: 'invalid_credentials', error_code: 'invalid_credentials', msg: 'Invalid login credentials' })
     const { rows } = await db.query('select ativo from public.perfis where id = $1', [id])
     if (!rows[0]?.ativo) throw new ErroHttp(400, { code: 'user_banned', error_code: 'user_banned', msg: 'User is banned' })
-    return sessao(id)
+    return sessao(id, Number(senhaEm))
   }
 
   /** Devolve { status, dados, cabecalhos } ou null se não é uma rota da API. */
   async function api(req, url, corpoBruto) {
     const rota = url.pathname
-    const uid = uidDoToken(req)
+    const jwt = tokenDe(req)
+    const uid = jwt.sub ?? null
     const corpo = () => JSON.parse(corpoBruto.toString() || '{}')
 
     if (rota === '/auth/v1/token') return { dados: await autenticar(corpo(), url.searchParams.get('grant_type')) }
@@ -181,7 +186,7 @@ export async function iniciarServidor({ dist = null, porta = 0, funcoes = {} } =
       const nome = rota.split('/').pop()
       if (!/^[a-z_]+$/.test(nome)) throw new Error(`rpc inválida: ${nome}`)
       chamadas.push(nome)
-      const v = await rpc(uid, nome, corpo())
+      const v = await rpc(uid, nome, corpo(), jwt)
       return v == null || v === '' ? { status: 204 } : { dados: v }
     }
     if (rota === '/rest/v1/perfis') {

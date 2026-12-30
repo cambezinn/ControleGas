@@ -279,16 +279,21 @@ function montarPdf(doc, op, kind, logo) {
   // ---------- Declaração + assinatura ----------
   font('normal', 10, [40, 48, 66])
   const decl = doc.splitTextToSize(cfg.statement, contentW)
-  reservar(decl.length * 4.4 + 62)
+  // Entre a declaração e a linha vai a assinatura: 30 mm, ou menos (até 18) se for o que falta
+  // para caber nesta página. Os 6 mm finais são as legendas embaixo da linha.
+  const declH = decl.length * 4.4
+  const LEGENDA = 6
+  reservar(declH + 18 + LEGENDA)
+  const espacoAss = Math.min(30, BOTTOM - y - declH - LEGENDA)
   doc.text(decl, M, y)
-  y += decl.length * 4.4 + 30
+  y += declH + espacoAss
 
   const sigW = contentW * 0.62
   if (stage.signature) {
     // Assinatura coletada no aparelho: encaixa sobre a linha, mantendo a proporção.
     try {
       const props = doc.getImageProperties(stage.signature)
-      const ratio = Math.min((sigW - 6) / props.width, 24 / props.height)
+      const ratio = Math.min((sigW - 6) / props.width, (espacoAss - 6) / props.height)
       const iw = props.width * ratio
       const ih = props.height * ratio
       doc.addImage(stage.signature, 'PNG', M + 3, y - ih - 0.5, iw, ih, undefined, 'FAST')

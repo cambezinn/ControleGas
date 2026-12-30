@@ -1,7 +1,5 @@
 # Supabase (backend do ControleGas)
 
-Projeto: `ProjetoGas` (região São Paulo). Plano completo em [`docs/plano-supabase.md`](../docs/plano-supabase.md).
-
 ```
 supabase/
 ├── migrations/          # SQL versionado: tabelas, regras (RPC), RLS e Storage

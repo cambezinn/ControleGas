@@ -1,11 +1,12 @@
 <script setup>
 import { reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 
 const auth = useAuthStore()
+const route = useRoute()
 const router = useRouter()
 
 const form = reactive({ login: '', password: '' })
@@ -18,6 +19,7 @@ async function entrar() {
     error.value = 'Informe usuário e senha.'
     return
   }
+  if (loading.value) return
   loading.value = true
   const res = await auth.login(form.login, form.password)
   loading.value = false
@@ -25,7 +27,9 @@ async function entrar() {
     error.value = res.error
     return
   }
-  router.push({ name: 'operacoes' })
+  // Volta para onde estava quando a sessão terminou (só caminhos do próprio app).
+  const voltar = String(route.query.voltar ?? '')
+  router.replace(/^\/(?!\/|login)/.test(voltar) ? voltar : { name: 'operacoes' })
 }
 </script>
 
@@ -44,6 +48,7 @@ async function entrar() {
         <p class="muted subtitle">Acesse o painel com seu usuário e senha.</p>
 
         <div v-if="error" class="alert alert-error" role="alert">{{ error }}</div>
+        <div v-else-if="auth.aviso" class="alert alert-warning" role="alert">{{ auth.aviso }}</div>
 
         <div class="field">
           <label for="login">Usuário</label>

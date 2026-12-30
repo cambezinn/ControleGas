@@ -17,7 +17,15 @@ const emit = defineEmits(['confirm', 'cancel'])
 
 const INK = '#0b1d4d'
 
+// Imagem gerada: tamanho parecido em qualquer tela (o Storage aceita até 512 KB).
+const PNG_LARGURA = 900
+const PNG_ALTURA = 360
+const PNG_MARGEM = 8
+const PNG_TRACO_MIN = 2.6 // mais fino que isso some no comprovante impresso
+
 const canvas = ref(null)
+const tela = ref(null)
+const onKey = (e) => e.key === 'Escape' && emit('cancel')
 const rotated = ref(false)
 const hasInk = ref(false)
 
@@ -122,7 +130,8 @@ function limpar() {
   redraw()
 }
 
-// Gera o PNG só com a área assinada (fundo transparente).
+// Gera o PNG só com a área assinada (fundo transparente), reduzida para caber em
+// PNG_LARGURA × PNG_ALTURA sem deformar. Assinatura pequena é ampliada no máximo 2×.
 function exportar() {
   const c = canvas.value
   const w = c.offsetWidth
@@ -135,14 +144,17 @@ function exportar() {
     minY = Math.min(minY, p.y * h)
     maxY = Math.max(maxY, p.y * h)
   })
-  const pad = lw * 2 + 4
-  const scale = 2
+  const largura = Math.max(1, maxX - minX)
+  const altura = Math.max(1, maxY - minY)
+  const m = PNG_MARGEM
+  const escala = Math.min(2, (PNG_LARGURA - m * 2) / largura, (PNG_ALTURA - m * 2) / altura)
   const out = document.createElement('canvas')
-  out.width = Math.ceil((maxX - minX + pad * 2) * scale)
-  out.height = Math.ceil((maxY - minY + pad * 2) * scale)
+  out.width = Math.min(PNG_LARGURA, Math.ceil(largura * escala + m * 2))
+  out.height = Math.min(PNG_ALTURA, Math.ceil(altura * escala + m * 2))
   const g = out.getContext('2d')
-  g.setTransform(scale, 0, 0, scale, (pad - minX) * scale, (pad - minY) * scale)
-  strokes.forEach((s) => drawStroke(g, s, w, h, lw))
+  g.setTransform(escala, 0, 0, escala, m - minX * escala, m - minY * escala)
+  const traco = Math.max(PNG_TRACO_MIN, lw * escala) / escala
+  strokes.forEach((s) => drawStroke(g, s, w, h, traco))
   return out.toDataURL('image/png')
 }
 
@@ -179,7 +191,8 @@ function sairTelaCheia() {
 }
 
 onMounted(() => {
-  document.documentElement.classList.add('no-scroll')
+  document.addEventListener('keydown', onKey)
+  tela.value?.focus()
   rotated.value = portraitTouch.matches
   portraitTouch.addEventListener?.('change', onOrientation)
   window.addEventListener('resize', onOrientation)
@@ -188,7 +201,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  document.documentElement.classList.remove('no-scroll')
+  document.removeEventListener('keydown', onKey)
   portraitTouch.removeEventListener?.('change', onOrientation)
   window.removeEventListener('resize', onOrientation)
   sairTelaCheia()
@@ -197,7 +210,7 @@ onBeforeUnmount(() => {
 
 <template>
   <Teleport to="body">
-    <div class="sig-overlay" role="dialog" aria-modal="true" aria-label="Assinatura do cliente">
+    <div ref="tela" class="sig-overlay" tabindex="-1" role="dialog" aria-modal="true" aria-label="Assinatura do cliente">
       <div class="sig-stage" :class="{ rotated }">
         <header class="sig-bar">
           <button type="button" class="btn btn-ghost" @click="emit('cancel')">
@@ -237,6 +250,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .sig-overlay {
+  outline: none;
   position: fixed;
   inset: 0;
   z-index: 200;

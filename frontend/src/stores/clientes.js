@@ -1,7 +1,7 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { markRaw } from 'vue'
 import { supabase } from '@/lib/supabase'
-import { loadState, saveState } from '@/utils/storage'
+import { loadState, removeState, saveState } from '@/utils/storage'
 
 /*
  * Clientes da ProntoSoft, só para sugerir o nome no campo Cliente.
@@ -49,10 +49,33 @@ function carregarCache() {
   }
 }
 
-/** Pede ao servidor para copiar os clientes da ProntoSoft agora. */
+const TEMPO_LISTA_MS = 20_000
+const TEMPO_SYNC_MS = 60_000 // a função lê várias páginas da ProntoSoft antes de responder
+
+/** Limita a espera (sinal ruim): sem isso o botão ficaria em "Atualizando…" indefinidamente. */
+async function comLimite(promessa, ms, mensagem) {
+  let timer
+  const limite = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(mensagem)), ms)
+  })
+  try {
+    return await Promise.race([promessa, limite])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Pede ao servidor para copiar os clientes da ProntoSoft agora.
+ * false: o servidor não repetiu, porque a última cópia tem menos de 5 min ou há uma em andamento.
+ */
 async function sincronizar() {
-  const { error } = await supabase.functions.invoke('sync-clientes', { method: 'POST' })
-  if (!error) return
+  const { data, error } = await comLimite(
+    supabase.functions.invoke('sync-clientes', { method: 'POST' }),
+    TEMPO_SYNC_MS,
+    'O servidor demorou para responder. A atualização pode ter continuado: aguarde alguns minutos e tente novamente.',
+  )
+  if (!error) return data?.sincronizado === true
   const msg = await error.context?.json?.().then((b) => b?.erro).catch(() => null)
   throw new Error(msg || 'Sem conexão com o servidor de clientes.')
 }
@@ -62,6 +85,10 @@ function erroDoBanco(error) {
   console.error(error)
   return new Error(error.code ? 'Não foi possível carregar os clientes.' : 'Sem conexão com o servidor de clientes.')
 }
+
+const lerDoBanco = (funcao) => comLimite(supabase.rpc(funcao), TEMPO_LISTA_MS, 'Sem conexão com o servidor de clientes.')
+
+let geracao = 0 // muda ao sair: respostas de antes são descartadas
 
 export const useClientesStore = defineStore('clientes', {
   state: () => ({
@@ -85,16 +112,20 @@ export const useClientesStore = defineStore('clientes', {
     /**
      * Confere se há lista nova no banco e só baixa se mudou.
      * forcar: antes, pede para buscar na ProntoSoft agora (botão "Atualizar clientes").
-     * Se a última busca tem menos de 5 min, o servidor não repete e vale a lista do banco.
+     * Devolve false se falhou (ver erro); 'sincronizada' se acabou de buscar na ProntoSoft;
+     * 'recente' se o servidor não repetiu a busca; 'conferida' sem forcar.
      */
     async atualizar({ forcar = false } = {}) {
       if (this.carregando) return false
+      const g = geracao
       this.carregando = true
       this.erro = ''
       try {
-        if (forcar) await sincronizar()
+        const resultado = !forcar ? 'conferida' : (await sincronizar()) ? 'sincronizada' : 'recente'
+        if (g !== geracao) return false
 
-        const { data: versao, error } = await supabase.rpc('clientes_versao')
+        const { data: versao, error } = await lerDoBanco('clientes_versao')
+        if (g !== geracao) return false
         if (error) throw erroDoBanco(error)
         // Banco ainda sem nenhuma sincronização: mantém o que houver, sem marcar como verificado.
         if (!versao) throw new Error('A lista ainda não foi sincronizada com a ProntoSoft.')
@@ -103,10 +134,11 @@ export const useClientesStore = defineStore('clientes', {
         if (this.lista.length && Date.parse(versao) === Date.parse(this.atualizadoEm)) {
           this.verificadoEm = agora
           this.salvarVerificacao()
-          return true
+          return resultado
         }
 
-        const { data: dados, error: erroLista } = await supabase.rpc('clientes_lista')
+        const { data: dados, error: erroLista } = await lerDoBanco('clientes_lista')
+        if (g !== geracao) return false
         if (erroLista) throw erroDoBanco(erroLista)
         this.lista = montar(dados.colunas, dados.clientes)
         this.atualizadoEm = dados.atualizadoEm
@@ -117,14 +149,23 @@ export const useClientesStore = defineStore('clientes', {
           atualizadoEm: this.atualizadoEm,
           verificadoEm: this.verificadoEm,
         })
-        return true
+        return resultado
       } catch (e) {
+        if (g !== geracao) return false
         console.error('Clientes ProntoSoft:', e)
         this.erro = e.message
         return false
       } finally {
-        this.carregando = false
+        if (g === geracao) this.carregando = false
       }
+    },
+
+    /** Ao sair: apaga a lista da memória e do aparelho. */
+    limpar() {
+      geracao++
+      removeState(CACHE_KEY)
+      indicePorId = new Map()
+      Object.assign(this, { ...carregarCache(), carregando: false, erro: '' })
     },
 
     salvarVerificacao() {

@@ -1,15 +1,23 @@
 <script setup>
-import { computed, watch } from 'vue'
+import { computed, onMounted, watch } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useOperationsStore } from '@/stores/operations'
+import { useBackupStore } from '@/stores/backup'
+import { useClientesStore } from '@/stores/clientes'
 import { useUiStore } from '@/stores/ui'
+import { useUsersStore } from '@/stores/users'
+import { avisoDeAtualizacao } from '@/utils/atualizacao'
+import { podeDescartar } from '@/utils/formulario'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import ShareDialog from '@/components/ShareDialog.vue'
 
 const auth = useAuthStore()
 const operations = useOperationsStore()
+const backup = useBackupStore()
+const clientes = useClientesStore()
+const users = useUsersStore()
 const ui = useUiStore()
 const router = useRouter()
 
@@ -22,18 +30,27 @@ const initials = computed(() =>
     .toUpperCase(),
 )
 
+onMounted(() => {
+  const aviso = avisoDeAtualizacao()
+  if (aviso) ui.notify(aviso)
+})
+
 async function sair() {
-  await auth.logout()
-  router.push({ name: 'login' })
+  if (await podeDescartar()) await auth.logout()
 }
 
-// Sessão encerrada por fora (expirou, usuário inativado em outro aparelho...): volta para o login.
+// Sessão encerrada (saiu, expirou, usuário inativado...): limpa o que era dela e volta para o login.
 watch(
   () => auth.isAuthenticated,
   (ok) => {
     if (ok) return
     operations.limpar()
-    router.replace({ name: 'login' })
+    users.limpar()
+    clientes.limpar()
+    backup.limpar()
+    ui.closePdf()
+    // Só guarda o caminho se a pessoa não pediu para sair.
+    router.replace({ name: 'login', query: auth.aviso ? { voltar: router.currentRoute.value.fullPath } : {} })
   },
 )
 </script>

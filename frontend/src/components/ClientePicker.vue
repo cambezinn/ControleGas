@@ -13,6 +13,7 @@ const clienteId = defineModel('clienteId', { type: Number, default: null })
 const props = defineProps({
   inputId: { type: String, default: 'cliente' },
   invalid: { type: Boolean, default: false },
+  maxlength: { type: Number, default: undefined },
   placeholder: { type: String, default: 'Digite o nome do cliente' },
 })
 
@@ -102,6 +103,7 @@ function tecla(e) {
         class="input"
         :class="{ 'has-error': invalid }"
         type="text"
+        :maxlength="maxlength"
         autocomplete="off"
         autocapitalize="words"
         spellcheck="false"

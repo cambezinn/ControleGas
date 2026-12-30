@@ -25,8 +25,8 @@ const KINDS = {
   },
   D: {
     title: 'Comprovante de Devolução',
-    dateLabel: 'Data e horário da entrega',
-    listTitle: 'Cilindros entregues (cheios)',
+    dateLabel: 'Data e horário da devolução',
+    listTitle: 'Cilindros devolvidos (cheios)',
     statement:
       'Declaro que recebi os cilindros relacionados acima, cheios, em perfeitas condições de uso e lacrados, ' +
       'na data e horário informados.',
@@ -45,7 +45,8 @@ const KINDS = {
 export async function abrirComprovante(op, kind) {
   const ui = useUiStore()
   const protocol = kind === 'R' ? protocolR(op.number) : protocolD(op.number)
-  const info = { protocol, title: KINDS[kind].title, clientName: op.clientName }
+  const pedido = Symbol('comprovante')
+  const info = { pedido, protocol, title: KINDS[kind].title, clientName: op.clientName }
   ui.showPdf({ ...info, loading: true })
 
   try {
@@ -57,9 +58,10 @@ export async function abrirComprovante(op, kind) {
     ])
     const doc = montarPdf(new jsPDF({ unit: 'mm', format: 'a4' }), op, kind, logo)
     const blob = doc.output('blob')
+    if (ui.pdf?.pedido !== pedido) return // fechou (ou abriu outro) enquanto este era gerado
     ui.showPdf({ ...info, loading: false, blob, fileName: `comprovante-${protocol}.pdf` })
   } catch (e) {
-    ui.closePdf()
+    if (ui.pdf?.pedido === pedido) ui.closePdf()
     throw e
   }
 }
@@ -267,7 +269,7 @@ function montarPdf(doc, op, kind, logo) {
   const obs = doc.splitTextToSize(pdfText(stage.notes || 'Nenhuma observação.'), contentW - 8)
   const obsH = obs.length * 4.6 + 12
   reservar(obsH + 4)
-  label(kind === 'R' ? 'Observação' : 'Observação da entrega', M, y)
+  label(kind === 'R' ? 'Observação' : 'Observação da devolução', M, y)
   y += 3
   doc.setFillColor(...SOFT)
   doc.setDrawColor(...LINE)

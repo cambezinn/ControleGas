@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import AppIcon from './AppIcon.vue'
 import SignaturePad from './SignaturePad.vue'
+import { useCamada } from '@/utils/camadas'
 
 /**
  * Campo de assinatura do cliente (opcional) dentro de um formulário.
@@ -12,6 +13,7 @@ const signature = defineModel({ type: String, default: null })
 defineProps({ clientName: { type: String, default: '' } })
 
 const signing = ref(false)
+useCamada(signing, () => (signing.value = false))
 
 function confirmar(png) {
   signature.value = png

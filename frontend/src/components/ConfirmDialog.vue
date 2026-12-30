@@ -1,23 +1,30 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref, useSlots } from 'vue'
+import { useCamada } from '@/utils/camadas'
 
-defineProps({
+const props = defineProps({
   title: { type: String, required: true },
   message: { type: String, default: '' },
   confirmLabel: { type: String, default: 'Confirmar' },
+  cancelLabel: { type: String, default: 'Cancelar' },
   variant: { type: String, default: 'primary' }, // primary | success | danger
 })
 const emit = defineEmits(['confirm', 'cancel'])
+
+useCamada(() => true, () => emit('cancel'))
 
 // Com botão extra (3 botões) a caixa fica mais larga e os botões dividem a linha.
 const wide = Boolean(useSlots().actions)
 
 const confirmBtn = ref(null)
+const cancelBtn = ref(null)
 const onKey = (e) => e.key === 'Escape' && emit('cancel')
 
 onMounted(() => {
   document.addEventListener('keydown', onKey)
-  confirmBtn.value?.focus()
+  // Ação que perde dados: o foco começa no botão seguro.
+  const botao = props.variant === 'danger' ? cancelBtn : confirmBtn
+  botao.value?.focus()
 })
 onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
 </script>
@@ -30,7 +37,7 @@ onBeforeUnmount(() => document.removeEventListener('keydown', onKey))
         <p v-if="message">{{ message }}</p>
         <slot />
         <div class="actions">
-          <button class="btn btn-outline" type="button" @click="emit('cancel')">Cancelar</button>
+          <button ref="cancelBtn" class="btn btn-outline" type="button" @click="emit('cancel')">{{ cancelLabel }}</button>
           <slot name="actions" />
           <button
             ref="confirmBtn"

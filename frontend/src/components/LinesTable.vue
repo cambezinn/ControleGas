@@ -1,9 +1,10 @@
 <script setup>
 import { computed } from 'vue'
 import { lineCapacity, totalQty } from '@/stores/operations'
+import { formatThousands } from '@/utils/format'
 import { totalsByGas } from '@/utils/gases'
 
-// Tabela somente leitura dos itens de uma etapa (retirada ou entrega).
+// Tabela somente leitura dos itens de uma etapa (retirada ou devolução).
 const props = defineProps({ lines: { type: Array, required: true } })
 
 // Soma por gás (tamanho × quantidade), igual ao formulário: "CO2 11 kg", "Oxigênio 14 m³".
@@ -22,7 +23,7 @@ const totals = computed(() => totalsByGas(props.lines))
     </thead>
     <tbody>
       <tr v-for="(l, i) in lines" :key="i">
-        <td class="q">{{ l.quantity }}</td>
+        <td class="q">{{ formatThousands(l.quantity) }}</td>
         <td>{{ l.label }}</td>
         <td class="hide-sm">{{ l.gasName || '—' }}</td>
         <td class="hide-sm">{{ lineCapacity(l) }}</td>
@@ -33,7 +34,7 @@ const totals = computed(() => totalsByGas(props.lines))
     </tbody>
     <tfoot v-if="lines.length">
       <tr>
-        <td class="q">{{ totalQty(lines) }}</td>
+        <td class="q">{{ formatThousands(totalQty(lines)) }}</td>
         <td colspan="3">
           <div class="rodape">
             <span>cilindro{{ totalQty(lines) === 1 ? '' : 's' }} no total</span>

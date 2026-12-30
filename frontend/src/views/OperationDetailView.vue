@@ -1,10 +1,11 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useOperationsStore, protocolR, protocolD, STATUS } from '@/stores/operations'
 import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { formatDateTime } from '@/utils/format'
+import { ehFalhaDeArquivo, recarregarVersaoNova } from '@/utils/atualizacao'
 import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
@@ -45,18 +46,37 @@ async function carregarAssinaturas() {
 }
 carregar()
 
+// Ao voltar para o app: outro aparelho pode ter mudado a operação. Sem internet, fica como está.
+async function atualizar() {
+  if (document.visibilityState !== 'visible' || !op.value || carregando.value) return
+  try {
+    op.value = await store.buscar(route.params.numero)
+    if (op.value) carregarAssinaturas()
+  } catch (e) {
+    console.error(e)
+  }
+}
+onMounted(() => document.addEventListener('visibilitychange', atualizar))
+onBeforeUnmount(() => document.removeEventListener('visibilitychange', atualizar))
+
 const waiting = computed(() => op.value?.status === 'aguardando')
 const confirmDelete = ref(false)
 const printing = ref(null) // 'R' | 'D' enquanto gera
 
-// Abre de novo o comprovante salvo: mesmo protocolo, mesmos dados, nenhum documento novo.
+// Abre o comprovante com o que está gravado agora (o que está na tela pode ter mudado em outro aparelho).
 async function comprovante(kind) {
   printing.value = kind
   try {
-    await abrirComprovante(op.value, kind)
+    op.value = await store.buscar(route.params.numero)
+    if (op.value) await abrirComprovante(op.value, kind)
   } catch (e) {
     console.error(e)
-    ui.notify(e.rede ? e.message : 'Não foi possível gerar o PDF.', 'error')
+    const mensagem = ehFalhaDeArquivo(e)
+      ? await recarregarVersaoNova(route.fullPath)
+      : e.rede
+        ? e.message
+        : 'Não foi possível gerar o comprovante. Tente novamente.'
+    if (mensagem) ui.notify(mensagem, 'error')
   } finally {
     printing.value = null
   }
@@ -95,12 +115,12 @@ const stages = computed(() => {
     },
     {
       kind: 'D',
-      title: 'Entrega',
+      title: 'Devolução',
       subtitle: 'Cilindros cheios devolvidos',
       protocol: protocolD(o.number),
       data: o.delivery,
-      dateLabel: 'Data da entrega',
-      notesLabel: 'Observação da entrega',
+      dateLabel: 'Data da devolução',
+      notesLabel: 'Observação da devolução',
     },
   ]
 })
@@ -144,7 +164,7 @@ const stages = computed(() => {
       <ol class="steps" aria-label="Etapas da operação">
         <li class="done"><span>1</span> Retirada <strong>{{ protocolR(op.number) }}</strong></li>
         <li :class="{ done: !waiting, current: waiting }">
-          <span>2</span> Entrega
+          <span>2</span> Devolução
           <strong>{{ waiting ? 'pendente' : protocolD(op.number) }}</strong>
         </li>
       </ol>
@@ -159,15 +179,15 @@ const stages = computed(() => {
             <span class="protocol" :class="{ 'protocol-d': s.kind === 'D' }">{{ s.protocol }}</span>
           </header>
 
-          <!-- Entrega ainda não registrada -->
+          <!-- Devolução ainda não registrada -->
           <div v-if="!s.data" class="pending-body">
             <AppIcon name="cylinder" />
             <p>
-              <strong>Aguardando entrega dos cilindros cheios.</strong><br />
+              <strong>Aguardando devolução dos cilindros cheios.</strong><br />
               <span class="muted">Ao registrar, o comprovante {{ s.protocol }} é gerado e a operação é concluída.</span>
             </p>
             <RouterLink :to="{ name: 'entrega-registrar', params: { numero: op.number } }" class="btn btn-success">
-              <AppIcon name="check" /><span>Registrar entrega</span>
+              <AppIcon name="check" /><span>Registrar devolução</span>
             </RouterLink>
           </div>
 
@@ -200,6 +220,10 @@ const stages = computed(() => {
                   <button type="button" class="btn btn-sm btn-ghost" @click="carregarAssinaturas">Tentar novamente</button>
                 </p>
               </template>
+              <p v-else-if="s.data.signatureDroppedAt" class="alert alert-warning caiu">
+                A retirada foi alterada depois que o cliente assinou, e a assinatura anterior deixou de valer. Use "Editar" para coletar
+                outra, ou o comprovante sai com a linha para assinar à mão.
+              </p>
               <p v-else class="muted">Não coletada no aparelho. O comprovante sai com a linha para assinar à mão.</p>
             </div>
 
@@ -327,6 +351,7 @@ const stages = computed(() => {
 
 .stage {
   display: grid;
+  min-width: 0;
   gap: 18px;
   padding: 22px 24px 24px;
 }
@@ -388,6 +413,10 @@ const stages = computed(() => {
 .block p {
   margin: 0;
   white-space: pre-line;
+}
+
+.block .caiu {
+  margin-top: 4px;
 }
 
 .signature {

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useUiStore } from '@/stores/ui'
+import { useCamada } from '@/utils/camadas'
 import AppIcon from './AppIcon.vue'
 
 /**
@@ -129,6 +130,10 @@ function fechar() {
   ui.closePdf()
 }
 
+const janela = ref(null)
+useCamada(() => Boolean(pdf.value), fechar)
+watch(janela, (el) => el?.focus())
+
 const onKey = (e) => e.key === 'Escape' && pdf.value && fechar()
 onMounted(() => document.addEventListener('keydown', onKey))
 onBeforeUnmount(() => {
@@ -141,7 +146,7 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <Transition name="fade">
-      <div v-if="pdf" class="viewer" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
+      <div v-if="pdf" ref="janela" class="viewer" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="viewer-title">
         <header class="bar">
           <div class="bar-text">
             <h2 id="viewer-title">{{ pdf.title }}</h2>
@@ -190,6 +195,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .viewer {
+  outline: none;
   position: fixed;
   inset: 0;
   z-index: 110;

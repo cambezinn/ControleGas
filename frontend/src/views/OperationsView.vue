@@ -12,7 +12,7 @@ const filter = ref('todas')
 
 const filters = computed(() => [
   { value: 'todas', label: 'Todas', count: store.contagens.todas },
-  { value: 'aguardando', label: 'Aguardando entrega', short: 'Aguardando', count: store.contagens.aguardando },
+  { value: 'aguardando', label: 'Aguardando devolução', short: 'Aguardando', count: store.contagens.aguardando },
   { value: 'concluida', label: 'Concluídas', count: store.contagens.concluida },
 ])
 
@@ -46,7 +46,7 @@ onBeforeUnmount(() => {
     <header class="page-header">
       <div>
         <h1>Operações</h1>
-        <p>Retiradas de cilindros vazios e entregas dos cheios. Toque em uma para ver os detalhes.</p>
+        <p>Retiradas de cilindros vazios e devoluções dos cheios. Toque em uma para ver os detalhes.</p>
       </div>
       <RouterLink :to="{ name: 'retirada-nova' }" class="btn btn-primary new-btn">
         <AppIcon name="plus" />
@@ -87,7 +87,7 @@ onBeforeUnmount(() => {
         <span>Protocolo</span>
         <span>Cliente</span>
         <span>Retirada</span>
-        <span>Entrega</span>
+        <span>Devolução</span>
         <span>Status</span>
         <span />
       </div>
@@ -105,7 +105,7 @@ onBeforeUnmount(() => {
         <span class="client">{{ o.clientName }}</span>
         <span class="date"><span class="date-label">Retirada </span>{{ formatDateTime(o.pickup.at) }}</span>
         <span class="date date-d">
-          <template v-if="o.delivery"><span class="date-label">Entrega </span>{{ formatDateTime(o.delivery.at) }}</template>
+          <template v-if="o.delivery"><span class="date-label">Devolução </span>{{ formatDateTime(o.delivery.at) }}</template>
           <template v-else>—</template>
         </span>
         <span class="status">
@@ -340,15 +340,21 @@ onBeforeUnmount(() => {
     padding: 0 6px;
   }
 
-  .head {
-    display: none;
-  }
-
   .f-long {
     display: none;
   }
 
-  .f-short,
+  .f-short {
+    display: inline;
+  }
+}
+
+/* ---------- Celular e tablet: a tabela não cabe ao lado do menu, então cada operação vira um cartão ---------- */
+@media (max-width: 1199px) {
+  .head {
+    display: none;
+  }
+
   .date-label {
     display: inline;
   }
@@ -382,6 +388,7 @@ onBeforeUnmount(() => {
     grid-area: client;
     font-size: 1rem;
     white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .date {
@@ -399,6 +406,27 @@ onBeforeUnmount(() => {
 
   .chev {
     display: none;
+  }
+}
+
+/* Telas muito estreitas (320 px): os três filtros precisam caber na linha. */
+@media (max-width: 359px) {
+  .segmented {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .segmented button {
+    gap: 4px;
+    min-width: 0;
+    padding: 0 2px;
+    font-size: 0.74rem;
+  }
+
+  .segmented .count {
+    min-width: 18px;
+    padding: 0 4px;
+    font-size: 0.7rem;
   }
 }
 </style>

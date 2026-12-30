@@ -26,6 +26,8 @@ async function chamar(acao, payload) {
   return data
 }
 
+let geracao = 0 // muda ao sair: respostas de antes são descartadas
+
 export const useUsersStore = defineStore('users', {
   state: () => ({
     items: [],
@@ -41,22 +43,27 @@ export const useUsersStore = defineStore('users', {
 
   actions: {
     async carregar() {
+      const g = geracao
       this.carregando = true
       this.erro = ''
       try {
         const { data, error } = await supabase.from('perfis').select('id, nome, login, papel, ativo, oculto').order('nome')
         if (error) throw error
+        if (g !== geracao) return
         this.items = data.map(doPerfil)
       } catch (e) {
+        if (g !== geracao) return
         console.error(e)
         this.erro = 'Não foi possível carregar os usuários.'
       } finally {
-        this.carregando = false
+        if (g === geracao) this.carregando = false
       }
     },
 
-    findById(id) {
-      return this.items.find((u) => u.id === id) || null
+    /** Ao sair: não deixa a lista na memória para o próximo usuário do aparelho. */
+    limpar() {
+      geracao++
+      this.$reset()
     },
 
     loginExists(login, exceptId = null) {

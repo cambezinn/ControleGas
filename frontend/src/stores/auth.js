@@ -1,5 +1,6 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { supabase } from '@/lib/supabase'
+import { apagarRascunhos } from '@/utils/rascunhos'
 
 /*
  * Login pelo Supabase Auth. A pessoa digita só o login ("carlos"); por baixo o Supabase usa
@@ -11,12 +12,26 @@ export const normalizeLogin = (login) => String(login || '').trim().toLowerCase(
 export const LOGIN_REGEX = /^[a-z0-9._-]{2,40}$/
 export const SENHA_MIN = 6
 
-let iniciando = null
+const TEMPO_MS = 10_000
+export const SESSAO_EXPIRADA = 'Sua sessão expirou. Entre novamente para continuar.'
+const ACESSO_ENCERRADO = 'Seu acesso foi encerrado. Procure o administrador.'
+
+const ehFalhaDeRede = (e) => e?.name === 'AuthRetryableFetchError' || !(e?.code || e?.status)
+
+function comLimite(promessa) {
+  let timer
+  const limite = new Promise((_, reject) => (timer = setTimeout(() => reject(new Error('Tempo esgotado.')), TEMPO_MS)))
+  return Promise.race([promessa, limite]).finally(() => clearTimeout(timer))
+}
+
+let pronto = null // promessa que o roteador espera; só resolve quando dá para saber quem está logado
+let liberar = null
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     perfil: null, // { id, nome, login, papel, ativo, oculto }
-    pronto: false,
+    estado: 'carregando', // carregando | semConexao | pronto
+    aviso: '', // por que voltou para o login (sessão expirada, acesso encerrado)
   }),
 
   getters: {
@@ -29,36 +44,63 @@ export const useAuthStore = defineStore('auth', {
   },
 
   actions: {
-    /** Restaura a sessão salva (uma vez só). O roteador espera isto antes de decidir a rota. */
+    /** Restaura a sessão salva. O roteador espera isto antes de decidir a rota. */
     init() {
-      if (!iniciando) iniciando = this._init()
-      return iniciando
+      if (!pronto) {
+        pronto = new Promise((resolve) => (liberar = resolve))
+        supabase.auth.onAuthStateChange((event) => {
+          if (event !== 'SIGNED_OUT' || !this.perfil) return
+          this.aviso = SESSAO_EXPIRADA // as saídas pedidas pelo app já deixaram perfil = null
+          this.perfil = null
+        })
+        this.conectar()
+      }
+      return pronto
     },
 
-    async _init() {
+    /** Tenta restaurar a sessão. Sem conexão, fica em "semConexao" até tentar de novo (App.vue). */
+    async conectar() {
+      this.estado = 'carregando'
+      // Se havia sessão salva e ela não vale mais, o Supabase a apaga sem avisar.
+      const haviaSessao = Boolean(localStorage.getItem(supabase.auth.storageKey))
       try {
-        const { data } = await supabase.auth.getSession()
-        if (data.session) await this.carregarPerfil(data.session.user.id)
+        const { data, error } = await comLimite(supabase.auth.getSession())
+        if (error && ehFalhaDeRede(error)) throw error
+        if (!data.session && haviaSessao) this.aviso = SESSAO_EXPIRADA
+        if (data.session) {
+          this.perfil = await this.buscarPerfil(data.session.user.id)
+          if (!this.perfil) await this.encerrar(ACESSO_ENCERRADO, { descartar: true })
+        }
       } catch (e) {
         console.error('Sessão:', e)
-        this.perfil = null
+        if (!/^PGRST30/.test(e?.code ?? '')) {
+          this.estado = 'semConexao'
+          return
+        }
+        await this.encerrar(SESSAO_EXPIRADA)
       }
-      supabase.auth.onAuthStateChange((event) => {
-        if (event === 'SIGNED_OUT') this.perfil = null
-      })
-      this.pronto = true
+      this.estado = 'pronto'
+      liberar()
     },
 
-    async carregarPerfil(id) {
-      const { data, error } = await supabase
-        .from('perfis')
-        .select('id, nome, login, papel, ativo, oculto')
-        .eq('id', id)
-        .maybeSingle()
+    /** Perfil do usuário, ou null se estiver inativo (o banco não mostra nem o próprio perfil). */
+    async buscarPerfil(id) {
+      const { data, error } = await comLimite(
+        supabase.from('perfis').select('id, nome, login, papel, ativo, oculto').eq('id', id).retry(false).maybeSingle(),
+      )
       if (error) throw error
-      // Usuário inativo não enxerga nem o próprio perfil (RLS), então vem null.
-      this.perfil = data && data.ativo ? data : null
-      return this.perfil
+      return data?.ativo ? data : null
+    },
+
+    /** Uma consulta veio vazia ou foi recusada: confere se não é porque o usuário foi inativado. */
+    async conferirAcesso() {
+      const id = this.perfil?.id
+      if (!id) return
+      try {
+        if (!(await this.buscarPerfil(id)) && this.perfil?.id === id) await this.encerrar(ACESSO_ENCERRADO, { descartar: true })
+      } catch (e) {
+        console.error(e) // sem conexão para conferir: segue como está
+      }
     },
 
     async login(login, password) {
@@ -71,33 +113,40 @@ export const useAuthStore = defineStore('auth', {
         if (error.code === 'invalid_credentials' || error.status === 400) {
           return { ok: false, error: 'Usuário ou senha inválidos.' }
         }
-        if (error.name === 'AuthRetryableFetchError' || !error.status) {
-          return { ok: false, error: 'Sem conexão com o servidor. Verifique a internet.' }
-        }
+        if (error.status === 429) return { ok: false, error: 'Muitas tentativas. Aguarde alguns minutos e tente novamente.' }
+        if (ehFalhaDeRede(error)) return { ok: false, error: 'Sem conexão com o servidor. Verifique a internet e tente novamente.' }
         return { ok: false, error: 'Não foi possível entrar. Tente novamente.' }
       }
 
       try {
-        const perfil = await this.carregarPerfil(data.user.id)
+        const perfil = await this.buscarPerfil(data.user.id)
         if (!perfil) {
-          await supabase.auth.signOut()
+          await this.encerrar('')
           return { ok: false, error: 'Este usuário está inativo. Procure o administrador.' }
         }
+        apagarRascunhos(perfil.id) // o que outra pessoa deixou preenchido neste aparelho não fica
+        this.perfil = perfil
+        this.aviso = ''
       } catch (e) {
         console.error(e)
-        await supabase.auth.signOut()
+        await this.encerrar('')
         return { ok: false, error: 'Não foi possível carregar seu perfil. Tente novamente.' }
       }
       return { ok: true }
     },
 
+    /** Saída pedida pela pessoa: não deixa nada dela no aparelho. */
     async logout() {
-      try {
-        await supabase.auth.signOut()
-      } catch (e) {
-        console.error(e)
-      }
+      await this.encerrar('', { descartar: true })
+    },
+
+    /** Encerra a sessão neste aparelho, mesmo sem internet. descartar: apaga também o que estava sendo preenchido. */
+    async encerrar(aviso, { descartar = false } = {}) {
+      this.aviso = aviso
       this.perfil = null
+      if (descartar) apagarRascunhos()
+      // "local" apaga a sessão do aparelho antes de avisar o servidor: funciona sem internet.
+      await supabase.auth.signOut({ scope: 'local' }).catch((e) => console.error(e))
     },
 
     /** Troca a senha do próprio usuário. */
@@ -105,13 +154,9 @@ export const useAuthStore = defineStore('auth', {
       const { error } = await supabase.auth.updateUser({ password: nova })
       if (!error) return { ok: true }
       if (error.code === 'same_password') return { ok: false, error: 'A nova senha precisa ser diferente da atual.' }
-      if (error.code === 'weak_password') return { ok: false, error: 'Senha fraca demais.' }
+      if (error.code === 'weak_password') return { ok: false, error: 'Senha fraca demais. Escolha outra.' }
+      if (ehFalhaDeRede(error)) return { ok: false, error: 'Sem conexão com o servidor. Verifique a internet e tente novamente.' }
       return { ok: false, error: 'Não foi possível trocar a senha. Tente novamente.' }
-    },
-
-    /** Atualiza o perfil em memória depois de alterar os próprios dados. */
-    aplicarPerfil(p) {
-      if (this.perfil && p?.id === this.perfil.id) this.perfil = { ...this.perfil, ...p }
     },
   },
 })

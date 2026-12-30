@@ -12,11 +12,10 @@ export function formatDateTime(iso) {
   return `${formatDate(iso)} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** Capacidade com vírgula decimal: 2.5 → "2,5 kg". */
-
 /** Número com separador de milhar: 5793 → "5.793". */
 export const formatThousands = (n) => Number(n).toLocaleString('pt-BR')
 
+/** Capacidade com vírgula decimal: 2.5 → "2,5 kg". */
 export function formatCapacity(capacity, unit = '') {
   const n = Number(capacity)
   const text = Number.isFinite(n) ? n.toLocaleString('pt-BR', { maximumFractionDigits: 3 }) : ''

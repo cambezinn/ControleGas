@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { GASES, findGas, makeLine, lineKey, totalsByGas } from '@/utils/gases'
-import { formatCapacity } from '@/utils/format'
+import { formatCapacity, formatThousands } from '@/utils/format'
 import AppIcon from './AppIcon.vue'
 
 /**
@@ -18,6 +18,7 @@ defineProps({
 const gasId = ref(GASES[0].id)
 const size = ref(null)
 const quantity = ref(1)
+const aviso = ref('')
 
 const current = computed(() => findGas(gasId.value))
 
@@ -28,21 +29,31 @@ function escolherGas(id) {
 }
 
 function mudarQtd(delta) {
-  quantity.value = Math.max(1, (Number(quantity.value) || 1) + delta)
+  aviso.value = ''
+  quantity.value = limitar((Math.floor(Number(quantity.value)) || 1) + delta)
 }
 
-function normalizarQtd() {
-  const n = Math.floor(Number(quantity.value))
-  quantity.value = n >= 1 ? n : 1
+/** Quantidade inválida fica no campo, com aviso: ninguém registra um número que não digitou. */
+function conferirQtd() {
+  const n = Number(quantity.value)
+  aviso.value = !Number.isInteger(n) || n < 1 ? 'Informe um número inteiro, a partir de 1.' : n > QTD_MAX ? MSG_QTD_MAX : ''
+  return !aviso.value
 }
 
 function adicionar() {
-  if (size.value == null) return
-  normalizarQtd()
+  if (!conferirQtd()) return
+  if (size.value == null) {
+    aviso.value = 'Escolha o tamanho.'
+    return
+  }
   const novo = makeLine(gasId.value, size.value, quantity.value)
   const existing = lines.value.find((l) => lineKey(l) === lineKey(novo))
   if (existing) {
     // Mesmo gás e tamanho de novo: soma na linha que já existe.
+    if (Number(existing.quantity) + quantity.value > QTD_MAX) {
+      aviso.value = MSG_QTD_MAX
+      return
+    }
     lines.value = lines.value.map((l) =>
       l === existing ? { ...l, quantity: Number(l.quantity) + quantity.value } : l,
     )
@@ -55,7 +66,7 @@ function adicionar() {
 
 function mudarQtdLinha(key, delta) {
   lines.value = lines.value.map((l) =>
-    l.key === key ? { ...l, quantity: Math.max(1, (Number(l.quantity) || 1) + delta) } : l,
+    l.key === key ? { ...l, quantity: limitar((Number(l.quantity) || 1) + delta) } : l,
   )
 }
 
@@ -63,16 +74,27 @@ function removerLinha(key) {
   lines.value = lines.value.filter((l) => l.key !== key)
 }
 
+// Tamanho escolhido sem tocar em "Adicionar": as telas avisam antes de salvar.
+defineExpose({ pendente: () => size.value != null })
+
 // Total por gás: soma de tamanho × quantidade (ex.: "CO2 7 kg", "Nitrogênio 3 m³").
 const totals = computed(() => totalsByGas(lines.value))
 </script>
 
 <script>
-/** Validação compartilhada pelas telas de retirada e entrega. */
+// Limite técnico (o mesmo do banco), só para barrar erro de digitação.
+const QTD_MAX = 999999
+const MSG_QTD_MAX = `A quantidade máxima por item é ${QTD_MAX.toLocaleString('pt-BR')}.`
+const limitar = (n) => Math.min(QTD_MAX, Math.max(1, n))
+
+export const ITEM_PENDENTE = 'Há um tamanho escolhido que não foi adicionado. Toque em "Adicionar" ou desmarque o tamanho.'
+
+/** Validação compartilhada pelas telas de retirada e devolução. */
 export function validateLines(lines) {
   if (!lines.length) return 'Adicione ao menos um cilindro.'
   if (lines.some((l) => !Number.isInteger(Number(l.quantity)) || Number(l.quantity) < 1))
     return 'Informe a quantidade de cada cilindro (número inteiro, a partir de 1).'
+  if (lines.some((l) => Number(l.quantity) > QTD_MAX)) return MSG_QTD_MAX
   return ''
 }
 
@@ -84,7 +106,11 @@ export function formLinesFrom(saved) {
 
 /** Linhas do formulário → linhas para salvar (sem a chave). */
 export function linesToSave(lines) {
-  return lines.map(({ key, ...l }) => ({ ...l, quantity: Number(l.quantity) }))
+  return lines.map((l) => {
+    const linha = { ...l, quantity: Number(l.quantity) }
+    delete linha.key
+    return linha
+  })
 }
 </script>
 
@@ -119,7 +145,7 @@ export function linesToSave(lines) {
             class="size-btn"
             :class="{ active: s === size }"
             :aria-checked="s === size"
-            @click="size = s"
+            @click="size = s === size ? null : s"
           >
             {{ formatCapacity(s) }}
           </button>
@@ -137,11 +163,13 @@ export function linesToSave(lines) {
               type="number"
               inputmode="numeric"
               min="1"
+              :max="QTD_MAX"
               step="1"
               aria-label="Quantidade de cilindros"
-              @blur="normalizarQtd"
+              @blur="conferirQtd"
+              @keydown.enter.prevent="adicionar"
             />
-            <button type="button" class="step" aria-label="Aumentar quantidade" @click="mudarQtd(1)">+</button>
+            <button type="button" class="step" aria-label="Aumentar quantidade" :disabled="quantity >= QTD_MAX" @click="mudarQtd(1)">+</button>
           </div>
           <button
             type="button"
@@ -153,6 +181,7 @@ export function linesToSave(lines) {
             <AppIcon name="plus" /><span>Adicionar</span>
           </button>
         </div>
+        <span v-if="aviso" class="field-error" role="alert">{{ aviso }}</span>
       </template>
     </div>
 
@@ -163,8 +192,8 @@ export function linesToSave(lines) {
           <button type="button" :aria-label="`Diminuir ${l.label}`" :disabled="l.quantity <= 1" @click="mudarQtdLinha(l.key, -1)">
             −
           </button>
-          <span class="mini-value">{{ l.quantity }}</span>
-          <button type="button" :aria-label="`Aumentar ${l.label}`" @click="mudarQtdLinha(l.key, 1)">+</button>
+          <span class="mini-value">{{ formatThousands(l.quantity) }}</span>
+          <button type="button" :aria-label="`Aumentar ${l.label}`" :disabled="l.quantity >= QTD_MAX" @click="mudarQtdLinha(l.key, 1)">+</button>
         </div>
         <button type="button" class="remove" :aria-label="`Remover ${l.label}`" title="Remover" @click="removerLinha(l.key)">
           <AppIcon name="trash" />
@@ -294,7 +323,7 @@ export function linesToSave(lines) {
 
 .stepper {
   display: grid;
-  grid-template-columns: 48px 64px 48px;
+  grid-template-columns: 48px 100px 48px;
   gap: 8px;
 }
 
@@ -445,7 +474,7 @@ export function linesToSave(lines) {
 
   /* 5 colunas no celular, como na referência. */
   .sizes {
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 6px;
   }
 
@@ -454,7 +483,7 @@ export function linesToSave(lines) {
   }
 
   .stepper {
-    grid-template-columns: 44px 56px 44px;
+    grid-template-columns: 44px 88px 44px;
     gap: 6px;
   }
 

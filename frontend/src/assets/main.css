@@ -90,6 +90,16 @@ select {
   padding: 28px 32px 40px;
 }
 
+/* Texto digitado sem espaços (ex.: link de mapa) quebra em vez de alargar a página. */
+.page h1,
+.page p,
+.page dd,
+.page .value,
+[role='dialog'] h2,
+[role='dialog'] p {
+  overflow-wrap: anywhere;
+}
+
 .page-header {
   display: flex;
   align-items: center;
@@ -368,7 +378,7 @@ html.no-scroll body {
   overscroll-behavior: none;
 }
 
-/* ===== Telas de operação (retirada / entrega / detalhe) ===== */
+/* ===== Telas de operação (retirada / devolução / detalhe) ===== */
 .back {
   display: inline-flex;
   align-items: center;
@@ -450,7 +460,7 @@ html.no-scroll body {
 
 @media (max-width: 767px) {
   .form-grid-3 {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
   }
 
@@ -471,5 +481,16 @@ html.no-scroll body {
 
   .form-actions-bar .push {
     margin-left: 0;
+  }
+}
+
+/* Telas muito estreitas (320 px): o botão principal tem texto maior que metade da linha. */
+@media (max-width: 359px) {
+  .form-actions-bar {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+
+  .form-actions-bar .btn {
+    padding: 0 8px;
   }
 }

@@ -1,5 +1,8 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useUiStore } from '@/stores/ui'
+import { ehFalhaDeArquivo, recarregarVersaoNova } from '@/utils/atualizacao'
+import { fecharCamadaDoTopo, fecharCamadas } from '@/utils/camadas'
 
 import LoginView from '@/views/LoginView.vue'
 import AppLayout from '@/layouts/AppLayout.vue'
@@ -42,7 +45,7 @@ const router = createRouter({
           path: 'operacoes/:numero(\\d+)/entrega',
           name: 'entrega-registrar',
           component: () => import('@/views/DeliveryFormView.vue'),
-          meta: { title: 'Registrar entrega' },
+          meta: { title: 'Registrar devolução' },
         },
         {
           path: 'configuracoes',
@@ -54,17 +57,29 @@ const router = createRouter({
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'operacoes' } },
   ],
-  scrollBehavior: () => ({ top: 0 }),
+  scrollBehavior: (to, from) => (to.fullPath === from.fullPath ? false : { top: 0 }),
 })
 
 router.beforeEach(async (to) => {
   const auth = useAuthStore()
   await auth.init() // restaura a sessão salva antes de decidir (só espera na 1ª navegação)
+  if (to.name === 'login') fecharCamadas()
+  else if (fecharCamadaDoTopo()) return false // voltar com uma janela aberta: fecha só a janela
   if (to.meta.public) {
     return auth.isAuthenticated && to.name === 'login' ? { name: 'operacoes' } : true
   }
-  if (!auth.isAuthenticated) return { name: 'login' }
+  if (!auth.isAuthenticated) return { name: 'login', query: { voltar: to.fullPath } }
   return true
+})
+
+// A tela não pôde ser baixada: versão nova publicada ou falta de internet.
+router.onError(async (erro, to) => {
+  console.error(erro)
+  const mensagem = ehFalhaDeArquivo(erro) ? await recarregarVersaoNova(to.fullPath) : 'Não foi possível abrir a tela. Tente novamente.'
+  if (!mensagem) return
+  // Na abertura ainda não há tela nenhuma onde mostrar o aviso: App.vue mostra.
+  if (router.currentRoute.value.matched.length) useUiStore().notify(mensagem, 'error')
+  else useUiStore().falhaAbertura = mensagem
 })
 
 router.afterEach((to) => {

@@ -6,6 +6,7 @@ import { useUiStore } from '@/stores/ui'
 import { useClientesStore } from '@/stores/clientes'
 import { formatDateTime, formatThousands } from '@/utils/format'
 import AppIcon from '@/components/AppIcon.vue'
+import BackupPanel from '@/components/BackupPanel.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 
 const users = useUsersStore()
@@ -89,7 +90,7 @@ function validar() {
 }
 
 async function salvar() {
-  if (!validar()) return
+  if (salvando.value || !validar()) return
   salvando.value = true
   try {
     if (modo.value === 'novo') {
@@ -114,24 +115,24 @@ async function salvar() {
 // Inativar / reativar
 // ---------------------------------------------------------------------------
 const toDeactivate = ref(null)
+const alterando = ref(null) // id do usuário sendo inativado ou reativado
 
-async function inativar() {
+function inativar() {
   const u = toDeactivate.value
   toDeactivate.value = null
-  try {
-    await users.setActive(u.id, false)
-    ui.notify(`Usuário ${u.login} inativado.`)
-  } catch (e) {
-    ui.notify(e.message, 'error')
-  }
+  return mudarAtivo(u, false)
 }
 
-async function reativar(u) {
+async function mudarAtivo(u, ativo) {
+  if (!u || alterando.value) return
+  alterando.value = u.id
   try {
-    await users.setActive(u.id, true)
-    ui.notify(`Usuário ${u.login} reativado.`)
+    await users.setActive(u.id, ativo)
+    ui.notify(`Usuário ${u.login} ${ativo ? 'reativado' : 'inativado'}.`)
   } catch (e) {
     ui.notify(e.message, 'error')
+  } finally {
+    alterando.value = null
   }
 }
 
@@ -141,6 +142,7 @@ async function reativar(u) {
 const minhaSenha = reactive({ aberto: false, nova: '', confirma: '', erro: '', salvando: false })
 
 async function trocarMinhaSenha() {
+  if (minhaSenha.salvando) return
   minhaSenha.erro =
     minhaSenha.nova.length < SENHA_MIN
       ? `A senha deve ter ao menos ${SENHA_MIN} caracteres.`
@@ -163,9 +165,14 @@ async function trocarMinhaSenha() {
 // Clientes da ProntoSoft
 // ---------------------------------------------------------------------------
 async function atualizarClientes() {
-  const ok = await clientes.atualizar({ forcar: true })
-  if (ok) ui.notify(`Lista de clientes atualizada: ${formatThousands(clientes.total)} clientes.`)
-  else ui.notify(`Não foi possível atualizar: ${clientes.erro}`, 'error')
+  const resultado = await clientes.atualizar({ forcar: true })
+  if (resultado === 'sincronizada') {
+    ui.notify(`Lista de clientes atualizada: ${formatThousands(clientes.total)} clientes.`)
+  } else if (resultado === 'recente') {
+    ui.notify('A lista foi atualizada há menos de 5 minutos ou já está sendo atualizada. Aguarde para buscar de novo.')
+  } else if (clientes.erro) {
+    ui.notify('Não foi possível atualizar a lista de clientes.', 'error') // o motivo aparece abaixo do título
+  }
 }
 
 const initials = (name) =>
@@ -182,7 +189,7 @@ const initials = (name) =>
     <header class="page-header">
       <div>
         <h1>Configurações</h1>
-        <p>{{ auth.isAdmin ? 'Sua conta, usuários e integração com a ProntoSoft.' : 'Sua conta e integração com a ProntoSoft.' }}</p>
+        <p>{{ auth.isAdmin ? 'Sua conta, usuários, integração com a ProntoSoft e backup.' : 'Sua conta e integração com a ProntoSoft.' }}</p>
       </div>
     </header>
 
@@ -234,7 +241,10 @@ const initials = (name) =>
           <h2><AppIcon name="users" /> Usuários</h2>
           <p class="muted">
             <template v-if="users.carregando && !users.items.length">Carregando…</template>
-            <template v-else>{{ users.activeCount }} ativos de {{ users.items.length }} cadastrados.</template>
+            <template v-else-if="users.items.length">
+              {{ users.activeCount }} {{ users.activeCount === 1 ? 'ativo' : 'ativos' }} de {{ users.items.length }}
+              {{ users.items.length === 1 ? 'cadastrado' : 'cadastrados' }}.
+            </template>
           </p>
         </div>
         <button v-if="!modo" type="button" class="btn btn-primary" @click="abrirNovo">
@@ -245,7 +255,7 @@ const initials = (name) =>
 
       <div v-if="users.erro" class="alert alert-error" role="alert">
         {{ users.erro }}
-        <button type="button" class="btn btn-sm btn-ghost" @click="users.carregar()">Tentar de novo</button>
+        <button type="button" class="btn btn-sm btn-ghost" @click="users.carregar()">Tentar novamente</button>
       </div>
 
       <Transition name="slide">
@@ -317,7 +327,7 @@ const initials = (name) =>
           </div>
 
           <p v-if="modo === 'novo' && papeisAtribuiveis.length === 1" class="muted nota">
-            O usuário será criado como <strong>operador</strong>: registra retiradas e entregas, mas não gerencia usuários nem exclui operações.
+            O usuário será criado como <strong>operador</strong>: registra retiradas e devoluções, mas não gerencia usuários nem exclui operações.
           </p>
 
           <div class="form-actions">
@@ -351,11 +361,11 @@ const initials = (name) =>
               <button type="button" class="btn btn-sm btn-ghost" title="Redefinir senha" @click="abrirSenha(u)">
                 <AppIcon name="lock" /><span>Senha</span>
               </button>
-              <button v-if="u.active" type="button" class="btn btn-sm btn-danger-outline" @click="toDeactivate = u">
-                <AppIcon name="ban" /><span>Inativar</span>
+              <button v-if="u.active" type="button" class="btn btn-sm btn-danger-outline" :disabled="Boolean(alterando)" @click="toDeactivate = u">
+                <AppIcon name="ban" /><span>{{ alterando === u.id ? 'Inativando…' : 'Inativar' }}</span>
               </button>
-              <button v-else type="button" class="btn btn-sm btn-outline" @click="reativar(u)">
-                <AppIcon name="restore" /><span>Reativar</span>
+              <button v-else type="button" class="btn btn-sm btn-outline" :disabled="Boolean(alterando)" @click="mudarAtivo(u, true)">
+                <AppIcon name="restore" /><span>{{ alterando === u.id ? 'Reativando…' : 'Reativar' }}</span>
               </button>
             </template>
           </div>
@@ -370,7 +380,7 @@ const initials = (name) =>
           {{ formatThousands(clientes.total) }} clientes para sugestão · lista de {{ formatDateTime(clientes.atualizadoEm) }}
         </p>
         <p v-else class="muted">Lista ainda não baixada.</p>
-        <p v-if="clientes.erro" class="erro-clientes">{{ clientes.erro }}</p>
+        <p v-if="clientes.erro" class="erro-clientes" role="alert">{{ clientes.erro }}</p>
       </div>
       <button
         type="button"
@@ -382,6 +392,13 @@ const initials = (name) =>
         <span>{{ clientes.carregando ? 'Atualizando…' : 'Atualizar clientes' }}</span>
       </button>
     </div>
+
+    <template v-if="auth.isAdmin">
+      <div class="section-head section-gap">
+        <h2><AppIcon name="save" /> Backup</h2>
+      </div>
+      <BackupPanel />
+    </template>
 
     <ConfirmDialog
       v-if="toDeactivate"
@@ -639,7 +656,10 @@ const initials = (name) =>
   .form-actions .btn {
     flex: 1;
   }
+}
 
+/* Celular e tablet: os botões vão para baixo do nome (ao lado do menu não cabem na mesma linha). */
+@media (max-width: 1023px) {
   .user {
     grid-template-columns: auto 1fr auto;
     grid-template-areas:
@@ -649,16 +669,16 @@ const initials = (name) =>
     padding: 14px 16px;
   }
 
-  .avatar {
+  .user .avatar {
     grid-area: avatar;
     align-self: start;
   }
 
-  .info {
+  .user .info {
     grid-area: info;
   }
 
-  .badge {
+  .user .badge {
     grid-area: badge;
     align-self: start;
   }

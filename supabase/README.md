@@ -20,5 +20,8 @@ npx supabase functions deploy sync-clientes --use-api
 npx supabase db advisors --remote                    # revisão de segurança/desempenho
 ```
 
+Publicação, backup e acompanhamento da sincronização: [`docs/publicacao.md`](../docs/publicacao.md).
+Aplique as migrações **antes** de publicar uma versão nova do app.
+
 Nunca edite uma migração já aplicada: crie outra em `migrations/` com data mais nova.
 Segredos (chave de serviço, chave da ProntoSoft) ficam só no painel/`supabase secrets`, nunca no git.

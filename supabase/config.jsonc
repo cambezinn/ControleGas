@@ -508,6 +508,13 @@
       "verify_jwt": false,
       "import_map": "./functions/admin-usuarios/deno.json",
       "entrypoint": "./functions/admin-usuarios/index.ts"
+    },
+    // verify_jwt desligado: o cron não tem login. A própria função confere o usuário ou o token do cron.
+    "sync-clientes": {
+      "enabled": true,
+      "verify_jwt": false,
+      "import_map": "./functions/sync-clientes/deno.json",
+      "entrypoint": "./functions/sync-clientes/index.ts"
     }
   }
 }

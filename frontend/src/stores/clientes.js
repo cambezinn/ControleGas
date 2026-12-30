@@ -1,19 +1,17 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
 import { markRaw } from 'vue'
+import { supabase } from '@/lib/supabase'
 import { loadState, saveState } from '@/utils/storage'
 
 /*
  * Clientes da ProntoSoft, só para sugerir o nome no campo Cliente.
- * A lista vem do Worker (worker/), que guarda a chave da ProntoSoft em segredo,
- * e fica salva no navegador: a busca é instantânea e funciona sem internet.
+ * A lista vem do Supabase (tabela clientes, copiada da ProntoSoft todo dia às 6h pela Edge
+ * Function sync-clientes) e fica salva no navegador: a busca é instantânea e funciona sem internet.
  *
  * Cliente: { id, razao, fantasia, cidade, uf }  (id = código do cliente na ProntoSoft)
  */
 const CACHE_KEY = 'clientes-prontosoft'
 const MAX_IDADE_MS = 6 * 60 * 60 * 1000 // busca de novo depois de 6 h
-
-const URL_CLIENTES = import.meta.env.VITE_CLIENTES_URL
-const TOKEN = import.meta.env.VITE_CLIENTES_TOKEN
 
 /** "São João" → "sao joao": sem acento, minúsculo, espaços simples. */
 const normalizar = (s) =>
@@ -27,7 +25,7 @@ const normalizar = (s) =>
 // Índice por código (porId é chamado a cada render do campo Cliente).
 let indicePorId = new Map()
 
-/** Lista vinda do Worker (linhas compactas) → objetos com os textos já preparados para a busca. */
+/** Lista vinda do banco (linhas compactas) → objetos com os textos já preparados para a busca. */
 function montar(colunas, linhas) {
   const idx = Object.fromEntries(colunas.map((c, i) => [c, i]))
   const lista = linhas.map((l) => {
@@ -43,13 +41,26 @@ function montar(colunas, linhas) {
 
 function carregarCache() {
   const cache = loadState(CACHE_KEY, null)
-  if (!cache?.clientes) return { lista: markRaw([]), atualizadoEm: null, verificadoEm: null, etag: null }
+  if (!cache?.clientes) return { lista: markRaw([]), atualizadoEm: null, verificadoEm: null }
   return {
     lista: montar(cache.colunas, cache.clientes),
     atualizadoEm: cache.atualizadoEm,
     verificadoEm: cache.verificadoEm ?? null,
-    etag: cache.etag ?? null,
   }
+}
+
+/** Pede ao servidor para copiar os clientes da ProntoSoft agora. */
+async function sincronizar() {
+  const { error } = await supabase.functions.invoke('sync-clientes', { method: 'POST' })
+  if (!error) return
+  const msg = await error.context?.json?.().then((b) => b?.erro).catch(() => null)
+  throw new Error(msg || 'Sem conexão com o servidor de clientes.')
+}
+
+/** Erro sem código = a chamada nem chegou ao banco (sem internet). */
+function erroDoBanco(error) {
+  console.error(error)
+  return new Error(error.code ? 'Não foi possível carregar os clientes.' : 'Sem conexão com o servidor de clientes.')
 }
 
 export const useClientesStore = defineStore('clientes', {
@@ -60,7 +71,6 @@ export const useClientesStore = defineStore('clientes', {
   }),
 
   getters: {
-    configurado: () => Boolean(URL_CLIENTES && TOKEN),
     total: (state) => state.lista.length,
   },
 
@@ -73,42 +83,44 @@ export const useClientesStore = defineStore('clientes', {
     },
 
     /**
-     * Pergunta ao Worker se há lista nova (só baixa se mudou).
-     * forcar: pede para o Worker buscar na ProntoSoft agora (botão "Atualizar clientes").
+     * Confere se há lista nova no banco e só baixa se mudou.
+     * forcar: antes, pede para buscar na ProntoSoft agora (botão "Atualizar clientes").
+     * Se a última busca tem menos de 5 min, o servidor não repete e vale a lista do banco.
      */
     async atualizar({ forcar = false } = {}) {
-      if (!this.configurado || this.carregando) return false
+      if (this.carregando) return false
       this.carregando = true
       this.erro = ''
       try {
-        const headers = { Authorization: `Bearer ${TOKEN}` }
-        if (this.etag && this.lista.length) headers['If-None-Match'] = this.etag
-        const res = await fetch(URL_CLIENTES + (forcar ? '?atualizar' : ''), { headers, cache: 'no-store' })
-        const agora = new Date().toISOString()
+        if (forcar) await sincronizar()
 
-        if (res.status === 304) {
+        const { data: versao, error } = await supabase.rpc('clientes_versao')
+        if (error) throw erroDoBanco(error)
+        // Banco ainda sem nenhuma sincronização: mantém o que houver, sem marcar como verificado.
+        if (!versao) throw new Error('A lista ainda não foi sincronizada com a ProntoSoft.')
+
+        const agora = new Date().toISOString()
+        if (this.lista.length && Date.parse(versao) === Date.parse(this.atualizadoEm)) {
           this.verificadoEm = agora
           this.salvarVerificacao()
           return true
         }
-        if (!res.ok) throw new Error(res.status === 401 ? 'Senha do Worker inválida.' : `Erro ${res.status}.`)
 
-        const dados = await res.json()
+        const { data: dados, error: erroLista } = await supabase.rpc('clientes_lista')
+        if (erroLista) throw erroDoBanco(erroLista)
         this.lista = montar(dados.colunas, dados.clientes)
         this.atualizadoEm = dados.atualizadoEm
         this.verificadoEm = agora
-        this.etag = res.headers.get('ETag')
         saveState(CACHE_KEY, {
           colunas: dados.colunas,
           clientes: dados.clientes,
           atualizadoEm: this.atualizadoEm,
           verificadoEm: this.verificadoEm,
-          etag: this.etag,
         })
         return true
       } catch (e) {
         console.error('Clientes ProntoSoft:', e)
-        this.erro = e instanceof TypeError ? 'Sem conexão com o servidor de clientes.' : e.message
+        this.erro = e.message
         return false
       } finally {
         this.carregando = false

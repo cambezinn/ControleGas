@@ -366,15 +366,13 @@ const initials = (name) =>
     <div class="section-head section-gap section-clientes">
       <div>
         <h2><AppIcon name="users" /> Clientes da ProntoSoft</h2>
-        <p v-if="!clientes.configurado" class="muted">Integração com a ProntoSoft não configurada neste ambiente.</p>
-        <p v-else-if="clientes.total" class="muted">
+        <p v-if="clientes.total" class="muted">
           {{ formatThousands(clientes.total) }} clientes para sugestão · lista de {{ formatDateTime(clientes.atualizadoEm) }}
         </p>
         <p v-else class="muted">Lista ainda não baixada.</p>
         <p v-if="clientes.erro" class="erro-clientes">{{ clientes.erro }}</p>
       </div>
       <button
-        v-if="clientes.configurado"
         type="button"
         class="btn btn-outline"
         :disabled="clientes.carregando"

@@ -11,7 +11,7 @@ Troque `<REF-DO-PROJETO>`, `<PASTA-DE-BACKUP>` e `<NOME-NO-PAGES>` pelos valores
    npx supabase db push --remote --dry-run   # só mostra o que falta aplicar
    npx supabase db push --remote             # aplica
    ```
-   As migrações desta versão são `20261230120000_integridade_operacoes.sql` e `20261230130000_backup.sql`.
+   As migrações desta versão são `20261230120000_integridade_operacoes.sql`, `20261230130000_backup.sql` e `20261230140000_reabrir_operacao.sql`.
 3. **Só depois, o app** (seção 2).
 
 O app anterior continua funcionando com o banco novo. O contrário não vale: **o app novo não grava retiradas nem devoluções com o banco antigo**.
@@ -200,6 +200,15 @@ select f.name, f.created_at
 ```
 
 Só apague depois de definir por quanto tempo guardar comprovantes e histórico, com backup feito, e pelo painel de Storage (apagar por SQL não remove o arquivo).
+
+### Operações reabertas
+
+Um administrador pode reabrir uma operação concluída em **Reabrir**, com a própria senha e um motivo. A devolução anterior fica no histórico. Para consultar quem reabriu, quando e por quê:
+
+```sql
+select operacao_numero, criado_em, alterado_por_nome, motivo
+  from public.operacoes_historico where acao = 'reabertura' order by id desc;
+```
 
 ## 8. Se algo sair do ar
 

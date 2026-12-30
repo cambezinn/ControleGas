@@ -10,6 +10,7 @@ Aplicativo web para controle de retirada e devolução de cilindros de gás: reg
 - Assinatura do cliente na tela (dedo ou mouse).
 - Comprovantes em PDF para compartilhar, imprimir ou baixar.
 - Sugestão de clientes já cadastrados, com lista atualizada automaticamente.
+- Correção de operações concluídas por administradores, com senha e motivo registrados.
 - Login por usuário, com níveis de acesso.
 - Gerenciamento de usuários.
 - Backup manual dos dados e das assinaturas, para administradores.

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useOperationsStore, protocolR, protocolD, STATUS } from '@/stores/operations'
 import { formatDateTime } from '@/utils/format'
@@ -11,21 +11,33 @@ const search = ref('')
 const filter = ref('todas')
 
 const filters = computed(() => [
-  { value: 'todas', label: 'Todas', count: store.counts.todas },
-  { value: 'aguardando', label: 'Aguardando entrega', short: 'Aguardando', count: store.counts.aguardando },
-  { value: 'concluida', label: 'Concluídas', count: store.counts.concluida },
+  { value: 'todas', label: 'Todas', count: store.contagens.todas },
+  { value: 'aguardando', label: 'Aguardando entrega', short: 'Aguardando', count: store.contagens.aguardando },
+  { value: 'concluida', label: 'Concluídas', count: store.contagens.concluida },
 ])
 
-// Busca por cliente ou protocolo: "R-0001", "D-0001", "0001" ou "1" encontram a mesma operação.
-const list = computed(() => {
-  const q = search.value.trim().toLowerCase()
-  const qNum = q.replace(/^[rd]\s*-?\s*/, '')
-  return store.sorted.filter((o) => {
-    if (filter.value !== 'todas' && o.status !== filter.value) return false
-    if (!q) return true
-    if (o.clientName.toLowerCase().includes(q)) return true
-    return /^\d+$/.test(qNum) && Number(qNum) === o.number
-  })
+// O banco filtra e busca; aqui só se pede de novo quando algo muda.
+const carregar = (opcoes = {}) => store.listar({ status: filter.value, busca: search.value, ...opcoes })
+
+let espera = null
+watch(search, () => {
+  clearTimeout(espera)
+  espera = setTimeout(carregar, 300) // espera parar de digitar
+})
+watch(filter, () => {
+  clearTimeout(espera)
+  carregar()
+})
+
+// Voltou para o app: mostra o que os outros aparelhos registraram.
+const aoVoltar = () => document.visibilityState === 'visible' && carregar()
+onMounted(() => {
+  carregar()
+  document.addEventListener('visibilitychange', aoVoltar)
+})
+onBeforeUnmount(() => {
+  clearTimeout(espera)
+  document.removeEventListener('visibilitychange', aoVoltar)
 })
 </script>
 
@@ -65,7 +77,12 @@ const list = computed(() => {
       </div>
     </div>
 
-    <div class="card list">
+    <p v-if="store.erro" class="alert alert-error aviso-erro" role="alert">
+      <span>{{ store.erro }}</span>
+      <button type="button" class="btn btn-sm btn-outline" @click="carregar()">Tentar novamente</button>
+    </p>
+
+    <div class="card list" :aria-busy="store.carregando">
       <div class="row head" aria-hidden="true">
         <span>Protocolo</span>
         <span>Cliente</span>
@@ -76,7 +93,7 @@ const list = computed(() => {
       </div>
 
       <RouterLink
-        v-for="o in list"
+        v-for="o in store.lista"
         :key="o.number"
         :to="{ name: 'operacao', params: { numero: o.number } }"
         class="row item"
@@ -97,9 +114,15 @@ const list = computed(() => {
         <span class="chev"><AppIcon name="chevron" /></span>
       </RouterLink>
 
-      <div v-if="!list.length" class="empty">
+      <div v-if="!store.lista.length && (store.carregou || store.carregando)" class="empty">
         <AppIcon name="inbox" />
-        <p>Nenhuma operação encontrada.</p>
+        <p>{{ store.carregando ? 'Carregando operações…' : 'Nenhuma operação encontrada.' }}</p>
+      </div>
+
+      <div v-if="store.temMais" class="mais">
+        <button type="button" class="btn btn-outline" :disabled="store.carregando" @click="carregar({ mais: true })">
+          {{ store.carregando ? 'Carregando…' : 'Carregar mais' }}
+        </button>
       </div>
     </div>
   </div>
@@ -176,6 +199,21 @@ const list = computed(() => {
 .active .count {
   background: var(--navy-900);
   color: #fff;
+}
+
+.aviso-erro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 16px;
+}
+
+.mais {
+  display: grid;
+  place-items: center;
+  padding: 14px;
 }
 
 /* ---------- Lista ---------- */

@@ -1,5 +1,5 @@
 import { formatDate, formatDateTime } from './format'
-import { protocolR, protocolD, lineCapacity, totalQty } from '@/stores/operations'
+import { protocolR, protocolD, lineCapacity, totalQty, useOperationsStore } from '@/stores/operations'
 import { totalsByGas } from '@/utils/gases'
 import { useUiStore } from '@/stores/ui'
 // Versão com cantos arredondados e transparentes (o PDF não tem CSS para arredondar).
@@ -49,7 +49,12 @@ export async function abrirComprovante(op, kind) {
   ui.showPdf({ ...info, loading: true })
 
   try {
-    const [{ jsPDF }, logo] = await Promise.all([import('jspdf'), carregarLogo()])
+    const [{ jsPDF }, logo] = await Promise.all([
+      import('jspdf'),
+      carregarLogo(),
+      // Sem conseguir baixar a assinatura, não gera: o comprovante sairia como se não tivesse sido assinado.
+      useOperationsStore().garantirAssinaturas(op),
+    ])
     const doc = montarPdf(new jsPDF({ unit: 'mm', format: 'a4' }), op, kind, logo)
     const blob = doc.output('blob')
     ui.showPdf({ ...info, loading: false, blob, fileName: `comprovante-${protocol}.pdf` })

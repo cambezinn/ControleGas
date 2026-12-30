@@ -1,8 +1,7 @@
 <script setup>
-import { computed, reactive } from 'vue'
+import { reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useOperationsStore, protocolR } from '@/stores/operations'
-import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { toLocalInput, fromLocalInput } from '@/utils/format'
 import { abrirComprovante } from '@/utils/pdf'
@@ -15,23 +14,55 @@ import ClientePicker from '@/components/ClientePicker.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useOperationsStore()
-const auth = useAuthStore()
 const ui = useUiStore()
 
 const isNew = route.name === 'retirada-nova'
-const op = isNew ? null : store.getByNumber(route.params.numero)
-const blocked = !isNew && (!op || op.status !== 'aguardando')
-const nextProtocol = computed(() => protocolR(store.nextNumber()))
+const op = ref(null)
+const situacao = ref(isNew ? 'pronto' : 'carregando') // carregando | erro | bloqueado | pronto
+const erroCarga = ref('')
+const salvando = ref(false)
+const erroSalvar = ref('')
+// Tentativas de registrar que ficaram sem resposta (podem ter sido gravadas): ver createPickup.
+const incertas = []
 
 const form = reactive({
-  clientName: op?.clientName ?? '',
-  prontosoftId: op?.prontosoftId ?? null,
-  address: op?.address ?? '',
-  at: toLocalInput(op?.pickup.at),
-  lines: formLinesFrom(op?.pickup.lines),
-  notes: op?.pickup.notes ?? '',
-  signature: op?.pickup.signature ?? null,
+  clientName: '',
+  prontosoftId: null,
+  address: '',
+  at: toLocalInput(),
+  lines: formLinesFrom([]),
+  notes: '',
+  signature: null,
 })
+
+async function carregar() {
+  situacao.value = 'carregando'
+  try {
+    const o = await store.buscar(route.params.numero)
+    op.value = o
+    if (!o || o.status !== 'aguardando') {
+      situacao.value = 'bloqueado'
+      return
+    }
+    // Sem a assinatura atual, salvar a apagaria: só abre o formulário depois de baixá-la.
+    await store.garantirAssinaturas(o)
+    Object.assign(form, {
+      clientName: o.clientName,
+      prontosoftId: o.prontosoftId,
+      address: o.address,
+      at: toLocalInput(o.pickup.at),
+      lines: formLinesFrom(o.pickup.lines),
+      notes: o.pickup.notes,
+      signature: o.pickup.signature,
+    })
+    situacao.value = 'pronto'
+  } catch (e) {
+    erroCarga.value = e.message
+    situacao.value = 'erro'
+  }
+}
+if (!isNew) carregar()
+
 const errors = reactive({ clientName: '', at: '', lines: '' })
 
 function validate() {
@@ -53,22 +84,40 @@ function fields() {
   }
 }
 
-function salvar() {
-  if (!validate()) return
-  if (isNew) {
-    const created = store.createPickup(fields(), auth.user?.name ?? '')
-    const protocol = protocolR(created.number)
-    // Comprovante R gerado na hora (janela para compartilhar, abrir/imprimir ou baixar).
-    abrirComprovante(created, 'R').catch((e) => {
-      console.error(e)
-      ui.notify(`Retirada ${protocol} registrada, mas o PDF não abriu. Use "Comprovante R" na operação.`, 'error')
-    })
-    ui.notify(`Retirada ${protocol} registrada. Comprovante gerado.`)
-    router.replace({ name: 'operacao', params: { numero: created.number } })
-  } else {
-    store.updatePickup(op.number, fields())
-    ui.notify(`Retirada ${protocolR(op.number)} atualizada.`)
-    router.replace({ name: 'operacao', params: { numero: op.number } })
+async function salvar() {
+  if (salvando.value || !validate()) return
+  salvando.value = true
+  erroSalvar.value = ''
+  const dados = fields()
+  try {
+    if (isNew) await registrar(dados)
+    else {
+      await store.updatePickup(op.value.number, dados, op.value.pickup)
+      ui.notify(`Retirada ${protocolR(op.value.number)} atualizada.`)
+      router.replace({ name: 'operacao', params: { numero: op.value.number } })
+    }
+  } catch (e) {
+    if (isNew && e.rede) incertas.push(dados)
+    // O formulário continua na tela, com tudo o que foi digitado.
+    erroSalvar.value = e.message
+  } finally {
+    salvando.value = false
+  }
+}
+
+async function registrar(dados) {
+  const number = await store.createPickup(dados, incertas)
+  const protocol = protocolR(number)
+  ui.notify(`Retirada ${protocol} registrada.`)
+  router.replace({ name: 'operacao', params: { numero: number } })
+  // Comprovante R gerado na hora (janela para compartilhar, abrir/imprimir ou baixar).
+  // Daqui em diante a retirada já está salva: uma falha não pode parecer que não registrou.
+  try {
+    const criada = await store.buscar(number)
+    await abrirComprovante(criada, 'R')
+  } catch (e) {
+    console.error(e)
+    ui.notify(`Retirada ${protocol} registrada, mas o PDF não abriu. Use "Comprovante R" na operação.`, 'error')
   }
 }
 </script>
@@ -80,7 +129,17 @@ function salvar() {
       <span>{{ isNew || !op ? 'Operações' : protocolR(op.number) }}</span>
     </RouterLink>
 
-    <div v-if="blocked" class="card blocked">
+    <div v-if="situacao === 'carregando'" class="card blocked">
+      <p class="muted" role="status">Carregando operação…</p>
+    </div>
+
+    <div v-else-if="situacao === 'erro'" class="card blocked">
+      <h1>Não foi possível abrir</h1>
+      <p class="muted">{{ erroCarga }}</p>
+      <button type="button" class="btn btn-primary" @click="carregar">Tentar novamente</button>
+    </div>
+
+    <div v-else-if="situacao === 'bloqueado'" class="card blocked">
       <h1>{{ op ? 'Retirada já concluída' : 'Operação não encontrada' }}</h1>
       <p class="muted">
         {{
@@ -98,9 +157,7 @@ function salvar() {
           <p class="eyebrow">Etapa 1 · Retirada dos cilindros vazios</p>
           <h1>{{ isNew ? 'Nova retirada' : 'Editar retirada' }}</h1>
         </div>
-        <span class="protocol" :title="isNew ? 'Protocolo gerado automaticamente ao registrar' : ''">
-          {{ isNew ? nextProtocol : protocolR(op.number) }}
-        </span>
+        <span v-if="!isNew" class="protocol">{{ protocolR(op.number) }}</span>
       </header>
 
       <form class="card form" novalidate @submit.prevent="salvar">
@@ -157,6 +214,10 @@ function salvar() {
           </div>
         </div>
 
+        <p v-if="erroSalvar" class="alert alert-error erro-salvar" role="alert">
+          {{ erroSalvar }} Nada do que você preencheu foi perdido.
+        </p>
+
         <div class="form-actions-bar">
           <RouterLink
             :to="isNew ? { name: 'operacoes' } : { name: 'operacao', params: { numero: op.number } }"
@@ -164,9 +225,9 @@ function salvar() {
           >
             Cancelar
           </RouterLink>
-          <button type="submit" class="btn btn-primary push">
+          <button type="submit" class="btn btn-primary push" :disabled="salvando">
             <AppIcon name="save" />
-            <span>{{ isNew ? 'Registrar retirada' : 'Salvar alterações' }}</span>
+            <span>{{ salvando ? 'Salvando…' : isNew ? 'Registrar retirada' : 'Salvar alterações' }}</span>
           </button>
         </div>
         <p v-if="isNew" class="muted footnote">
@@ -203,6 +264,10 @@ function salvar() {
   text-transform: none;
   letter-spacing: 0;
   font-weight: 500;
+}
+
+.erro-salvar {
+  margin: 18px 0 0;
 }
 
 .footnote {

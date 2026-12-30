@@ -1,5 +1,4 @@
-// Dados guardados no navegador (localStorage): cópia da lista de clientes e, até a etapa 5 do
-// plano Supabase, as operações de demonstração.
+// Dados guardados no navegador (localStorage): só a cópia da lista de clientes.
 const PREFIX = 'controlegas:v1:'
 
 export function loadState(key, fallback) {

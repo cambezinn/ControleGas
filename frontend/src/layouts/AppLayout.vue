@@ -2,12 +2,14 @@
 import { computed, watch } from 'vue'
 import { RouterLink, RouterView, useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useOperationsStore } from '@/stores/operations'
 import { useUiStore } from '@/stores/ui'
 import AppIcon from '@/components/AppIcon.vue'
 import BrandLogo from '@/components/BrandLogo.vue'
 import ShareDialog from '@/components/ShareDialog.vue'
 
 const auth = useAuthStore()
+const operations = useOperationsStore()
 const ui = useUiStore()
 const router = useRouter()
 
@@ -29,7 +31,9 @@ async function sair() {
 watch(
   () => auth.isAuthenticated,
   (ok) => {
-    if (!ok) router.replace({ name: 'login' })
+    if (ok) return
+    operations.limpar()
+    router.replace({ name: 'login' })
   },
 )
 </script>

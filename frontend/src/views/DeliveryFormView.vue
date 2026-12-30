@@ -1,15 +1,13 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
-import { useOperationsStore, protocolR, protocolD } from '@/stores/operations'
-import { useAuthStore } from '@/stores/auth'
+import { useOperationsStore, mesmasLinhas, protocolR, protocolD } from '@/stores/operations'
 import { useUiStore } from '@/stores/ui'
 import { formatDateTime, toLocalInput, fromLocalInput } from '@/utils/format'
 import { abrirComprovante } from '@/utils/pdf'
 import AppIcon from '@/components/AppIcon.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import LinesEditor, { validateLines, formLinesFrom, linesToSave } from '@/components/LinesEditor.vue'
-import { lineKey } from '@/utils/gases'
 import LinesTable from '@/components/LinesTable.vue'
 import SignatureField from '@/components/SignatureField.vue'
 
@@ -18,63 +16,86 @@ import SignatureField from '@/components/SignatureField.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useOperationsStore()
-const auth = useAuthStore()
 const ui = useUiStore()
 
-const op = store.getByNumber(route.params.numero)
-const blocked = !op || op.status !== 'aguardando'
+const op = ref(null)
+const situacao = ref('carregando') // carregando | erro | bloqueado | pronto
+const erroCarga = ref('')
+const salvando = ref(false)
+const erroSalvar = ref('')
 
 const form = reactive({
   at: toLocalInput(),
-  // Começa com os mesmos itens da retirada; o usuário confirma ou ajusta o que foi entregue.
-  lines: formLinesFrom(op?.pickup.lines),
+  lines: formLinesFrom([]),
   notes: '',
   signature: null,
 })
 const errors = reactive({ at: '', lines: '' })
 const confirming = ref(false)
 
-// Compara gás + tamanho + quantidade, sem depender da ordem.
-const linesSignature = (lines) =>
-  JSON.stringify(lines.map((l) => `${lineKey(l)}x${Number(l.quantity)}`).sort())
-const differs = computed(() => !blocked && linesSignature(form.lines) !== linesSignature(op.pickup.lines))
+async function carregar() {
+  situacao.value = 'carregando'
+  try {
+    op.value = await store.buscar(route.params.numero)
+    if (op.value?.status !== 'aguardando') {
+      situacao.value = 'bloqueado'
+      return
+    }
+    // Começa com os mesmos itens da retirada; o usuário confirma ou ajusta o que foi entregue.
+    form.lines = formLinesFrom(op.value.pickup.lines)
+    situacao.value = 'pronto'
+  } catch (e) {
+    erroCarga.value = e.message
+    situacao.value = 'erro'
+  }
+}
+carregar()
+
+const differs = computed(() => situacao.value === 'pronto' && !mesmasLinhas(form.lines, op.value.pickup.lines))
 
 function validate() {
   const at = fromLocalInput(form.at)
   if (!at) errors.at = 'Informe a data e o horário da entrega.'
-  else if (at < op.pickup.at) errors.at = 'A entrega não pode ser anterior à retirada.'
+  else if (at < op.value.pickup.at) errors.at = 'A entrega não pode ser anterior à retirada.'
   else errors.at = ''
   errors.lines = validateLines(form.lines)
   return !errors.at && !errors.lines
 }
 
 function pedirFinalizar() {
-  if (validate()) confirming.value = true
+  if (!salvando.value && validate()) confirming.value = true
 }
 
-function finalizar() {
+async function finalizar() {
   confirming.value = false
-  const done = store.registerDelivery(
-    op.number,
-    {
+  if (salvando.value) return
+  salvando.value = true
+  erroSalvar.value = ''
+  const { number } = op.value
+  const protocol = protocolD(number)
+  try {
+    await store.registerDelivery(number, {
       at: fromLocalInput(form.at),
       lines: linesToSave(form.lines),
       notes: form.notes,
       signature: form.signature,
-    },
-    auth.user?.name ?? '',
-  )
-  if (!done) {
-    ui.notify('Esta operação já foi concluída.', 'error')
+    })
+  } catch (e) {
+    // O formulário continua na tela, com tudo o que foi digitado.
+    erroSalvar.value = e.message
+    salvando.value = false
     return
   }
-  const protocol = protocolD(op.number)
-  abrirComprovante(done, 'D').catch((e) => {
+  ui.notify(`Entrega ${protocol} registrada. Operação concluída.`)
+  router.replace({ name: 'operacao', params: { numero: number } })
+  // Daqui em diante a entrega já está salva: uma falha não pode parecer que não registrou.
+  try {
+    const concluida = await store.buscar(number)
+    await abrirComprovante(concluida, 'D')
+  } catch (e) {
     console.error(e)
     ui.notify(`Entrega ${protocol} registrada, mas o PDF não abriu. Use "Comprovante D" na operação.`, 'error')
-  })
-  ui.notify(`Entrega ${protocol} registrada. Operação concluída.`)
-  router.replace({ name: 'operacao', params: { numero: op.number } })
+  }
 }
 </script>
 
@@ -85,7 +106,17 @@ function finalizar() {
       <span>{{ op ? protocolR(op.number) : 'Operações' }}</span>
     </RouterLink>
 
-    <div v-if="blocked" class="card blocked">
+    <div v-if="situacao === 'carregando'" class="card blocked">
+      <p class="muted" role="status">Carregando operação…</p>
+    </div>
+
+    <div v-else-if="situacao === 'erro'" class="card blocked">
+      <h1>Não foi possível abrir</h1>
+      <p class="muted">{{ erroCarga }}</p>
+      <button type="button" class="btn btn-primary" @click="carregar">Tentar novamente</button>
+    </div>
+
+    <div v-else-if="situacao === 'bloqueado'" class="card blocked">
       <h1>{{ op ? 'Entrega já registrada' : 'Operação não encontrada' }}</h1>
       <p class="muted">
         {{
@@ -173,10 +204,14 @@ function finalizar() {
           </div>
         </div>
 
+        <p v-if="erroSalvar" class="alert alert-error diff" role="alert">
+          {{ erroSalvar }} Nada do que você preencheu foi perdido.
+        </p>
+
         <div class="form-actions-bar">
           <RouterLink :to="{ name: 'operacao', params: { numero: op.number } }" class="btn btn-ghost">Cancelar</RouterLink>
-          <button type="submit" class="btn btn-success push">
-            <AppIcon name="check" /><span>Finalizar entrega</span>
+          <button type="submit" class="btn btn-success push" :disabled="salvando">
+            <AppIcon name="check" /><span>{{ salvando ? 'Salvando…' : 'Finalizar entrega' }}</span>
           </button>
         </div>
       </form>

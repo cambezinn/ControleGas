@@ -1,25 +1,35 @@
 import { defineStore, acceptHMRUpdate } from 'pinia'
-import { loadState, saveState } from '@/utils/storage'
+import { supabase } from '@/lib/supabase'
+import { useAuthStore } from '@/stores/auth'
 import { formatCapacity } from '@/utils/format'
-import { GASES, makeLine } from '@/utils/gases'
+import { lineKey, makeLine } from '@/utils/gases'
 
 /*
- * Uma OPERAÇÃO tem duas etapas, com o mesmo número sequencial:
+ * Uma OPERAÇÃO tem duas etapas, com o mesmo número sequencial (gerado pelo banco):
  *   1. Retirada (pickup)   → protocolo R-0001: cilindros vazios recolhidos no cliente.
  *   2. Entrega  (delivery) → protocolo D-0001: cilindros cheios levados de volta.
  * O protocolo D nunca tem numeração própria: é sempre derivado do número da operação.
  *
+ * Ler é direto nas tabelas operacoes/etapas (RLS); gravar passa pelas funções do banco (RPC),
+ * que conferem as regras. As assinaturas são PNGs no bucket privado "assinaturas".
+ *
+ * Operação: { number, clientName, prontosoftId, address, status, pickup, delivery }
  * prontosoftId: código do cliente na ProntoSoft (null se o nome foi digitado e não escolhido da lista).
- * Etapa: { at, lines, notes, signature, signedAt, by, issuedAt, updatedAt }
+ * Etapa: { at, lines, notes, signaturePath, signature, signedAt, by, byId, issuedAt, updatedAt }
+ *   signature (data URL) só vem preenchida depois de garantirAssinaturas().
  * Linha: { gas, capacity, unit, quantity, label, gasName } — gás e tamanho escolhidos na grade (src/utils/gases.js).
  */
-const STORAGE_KEY = 'operations-v1'
-const SEQ_KEY = 'operations-seq' // último número usado (nunca é reaproveitado)
-
 export const STATUS = {
   aguardando: 'Aguardando entrega',
   concluida: 'Concluída',
 }
+
+const POR_PAGINA = 50
+const BUCKET = 'assinaturas'
+const TEMPO_MS = 20_000
+const CAMPOS =
+  'numero, cliente_nome, prontosoft_id, endereco, status, ' +
+  'etapas(tipo, data, linhas, observacao, assinatura_path, assinado_em, registrado_por, registrado_por_nome, emitido_em, atualizado_em)'
 
 const pad4 = (n) => String(n).padStart(4, '0')
 export const protocolR = (number) => `R-${pad4(number)}`
@@ -27,175 +37,323 @@ export const protocolD = (number) => `D-${pad4(number)}`
 
 export const totalQty = (lines) => lines.reduce((s, l) => s + Number(l.quantity || 0), 0)
 
-// ---------------------------------------------------------------------------
-// Dados de demonstração
-// ---------------------------------------------------------------------------
-function ago(days, hours = 0) {
-  const d = new Date()
-  d.setMinutes(0, 0, 0)
-  d.setDate(d.getDate() - days)
-  d.setHours(d.getHours() - hours)
-  return d.toISOString()
-}
-
-function seed() {
-  // [cliente, endereço, retirada (dias, horas atrás), entrega (dias, horas atrás) | null, itens]
-  const rows = [
-    ['Bar do Zé', 'Rua das Acácias, 145 – Jardim Primavera, Campinas/SP', [0, 2], null, [['CO2', 6, 2], ['CO2', 4, 1]]],
-    ['Clínica Vida Plena', 'Av. Brasil, 2310 – Centro, Campinas/SP', [0, 5], null, [['O2', 7, 2]]],
-    ['Ana Paula Moreira', 'Rua Tiradentes, 88 – Vila Nova, Campinas/SP', [1, 3], null, [['O2', 1, 1], ['O2', 3, 1]]],
-    ['Restaurante Sabor Caseiro Ltda.', 'Rua XV de Novembro, 501 – Centro, Campinas/SP', [1, 6], [1, 1], [['CO2', 25, 2], ['CO2', 6, 1]]],
-    ['Francisco de Assis Pereira', 'Rua Dom Pedro II, 1200 – Bonfim, Campinas/SP', [2, 4], [1, 9], [['O2', 10, 1]]],
-    ['Chopperia Bom Malte', 'Rua Barão de Jaguara, 77 – Cambuí, Campinas/SP', [3, 4], [3, 1], [['CO2', 30, 2]]],
-    ['Paulo Sérgio Nunes', 'Av. Orosimbo Maia, 980 – Vila Itapura, Campinas/SP', [4, 0], null, [['CO2', 10, 3]]],
-    ['Padaria Pão Dourado', 'Rua Coronel Quirino, 330 – Cambuí, Campinas/SP', [5, 2], [5, 0], [['CO2', 6, 2], ['CO2', 2.5, 1]]],
-    ['Antônia Gomes da Silva', 'Rua Maria Monteiro, 64 – Cambuí, Campinas/SP', [6, 5], [6, 3], [['O2', 7, 1]]],
-    ['Bar e Lanches Esquina', 'Rua Sampainho, 215 – Taquaral, Campinas/SP', [8, 1], [7, 6], [['CO2', 45, 1], ['CO2', 3.5, 2]]],
-  ]
-  const gasId = (symbol) => GASES.find((g) => g.symbol === symbol)?.id
-  const stage = (at, raw, notes = '') => ({
-    at,
-    lines: raw.map(([s, c, quantity]) => makeLine(gasId(s), c, quantity)),
-    notes,
-    signature: null,
-    signedAt: null,
-    by: 'Administrador',
-    issuedAt: at,
-    updatedAt: null,
-  })
-
-  const total = rows.length
-  return rows.map(([clientName, address, p, d, raw], i) => ({
-    number: total - i,
-    clientName,
-    address,
-    pickup: stage(ago(...p), raw, i === 0 ? 'Cliente pediu entrega até sexta.' : ''),
-    delivery: d ? stage(ago(...d), raw) : null,
-    status: d ? 'concluida' : 'aguardando',
-  }))
-}
-
-function load() {
-  return loadState(STORAGE_KEY, null) ?? seed()
-}
+/** Capacidade de uma linha já formatada ("2,5 kg"). */
+export const lineCapacity = (l) => formatCapacity(l.capacity, l.unit)
 
 /** Remonta as linhas vindas do formulário a partir do gás e do tamanho (descarta campos da tela). */
 const buildLines = (lines) => lines.map((l) => makeLine(l.gas, l.capacity, l.quantity))
 
-/** Capacidade de uma linha já formatada ("2,5 kg"). */
-export const lineCapacity = (l) => formatCapacity(l.capacity, l.unit)
+/** Mesmos cilindros e quantidades, em qualquer ordem? */
+export function mesmasLinhas(a, b) {
+  const chave = (lines) => JSON.stringify(lines.map((l) => `${lineKey(l)}x${Number(l.quantity)}`).sort())
+  return chave(a) === chave(b)
+}
+
+// ---------------------------------------------------------------------------
+// Erros
+// ---------------------------------------------------------------------------
+/** Erro com mensagem pronta para a tela. rede: não se sabe se o servidor recebeu o pedido. */
+class ErroOperacao extends Error {
+  constructor(message, { rede = false, codigo = null } = {}) {
+    super(message)
+    this.rede = rede
+    this.codigo = codigo
+  }
+}
+const semConexao = () => new ErroOperacao('Sem conexão com o servidor. Verifique a internet e tente novamente.', { rede: true })
+
+function traduzirErro(error) {
+  if (error instanceof ErroOperacao) return error
+  console.error(error)
+  const codigo = String(error?.code ?? '')
+  // 22023 e P0002: mensagens escritas para o usuário nas funções do banco.
+  if (codigo === '22023' || codigo === 'P0002') return new ErroOperacao(error.message, { codigo })
+  if (codigo === '42501') {
+    const doBanco = /permission denied|row-level/i.test(error.message)
+    return new ErroOperacao(doBanco ? 'Você não tem permissão para isso.' : error.message, { codigo })
+  }
+  if (/^PGRST30/.test(codigo)) return new ErroOperacao('Sessão expirada. Saia e entre novamente.', { codigo })
+  if (/^([0-9A-Z]{5}|PGRST\w+)$/.test(codigo)) {
+    return new ErroOperacao('Não foi possível concluir. Tente novamente.', { codigo })
+  }
+  return semConexao() // sem código do banco: a resposta não chegou
+}
+
+/** Espera a resposta do Supabase por um tempo limitado (sinal ruim) e devolve o resultado, ou lança ErroOperacao. */
+async function pedir(consulta) {
+  let timer
+  const limite = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(semConexao()), TEMPO_MS)
+  })
+  try {
+    const r = await Promise.race([consulta, limite])
+    if (r.error) throw r.error
+    return r
+  } catch (e) {
+    throw traduzirErro(e)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Banco → app
+// ---------------------------------------------------------------------------
+const iso = (d) => (d ? new Date(d).toISOString() : null)
+
+function daEtapa(e) {
+  if (!e) return null
+  return {
+    at: iso(e.data),
+    lines: e.linhas,
+    notes: e.observacao,
+    signaturePath: e.assinatura_path,
+    signature: assinaturas.get(e.assinatura_path) ?? null,
+    signedAt: iso(e.assinado_em),
+    by: e.registrado_por_nome,
+    byId: e.registrado_por,
+    issuedAt: iso(e.emitido_em),
+    updatedAt: iso(e.atualizado_em),
+  }
+}
+
+function daOperacao(o) {
+  return {
+    number: o.numero,
+    clientName: o.cliente_nome,
+    prontosoftId: o.prontosoft_id,
+    address: o.endereco,
+    status: o.status,
+    pickup: daEtapa(o.etapas.find((e) => e.tipo === 'R')),
+    delivery: daEtapa(o.etapas.find((e) => e.tipo === 'D')),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Assinaturas
+// ---------------------------------------------------------------------------
+const assinaturas = new Map() // caminho no Storage → data URL (o arquivo de um caminho nunca muda)
+let enviada = null // { png, path }: já enviada, mas a operação ainda não foi salva (nova tentativa não reenvia)
+
+/** Envia a assinatura (data URL) e devolve o caminho. */
+async function enviarAssinatura(png) {
+  if (!png) return null
+  if (enviada?.png === png) return enviada.path
+  const blob = await (await fetch(png)).blob()
+  const path = `${crypto.randomUUID()}.png`
+  try {
+    await pedir(supabase.storage.from(BUCKET).upload(path, blob, { contentType: 'image/png' }))
+  } catch (e) {
+    if (e.rede && navigator.onLine === false) throw e
+    throw new ErroOperacao('Não foi possível enviar a assinatura. Verifique a internet e tente novamente.')
+  }
+  enviada = { png, path }
+  assinaturas.set(path, png)
+  return path
+}
+
+async function baixarAssinatura(path) {
+  if (assinaturas.has(path)) return assinaturas.get(path)
+  const { data: blob } = await pedir(supabase.storage.from(BUCKET).download(path))
+  const png = await new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsDataURL(blob)
+  })
+  assinaturas.set(path, png)
+  return png
+}
+
+/** Apaga arquivos que ninguém usa mais. Se falhar, só sobra um arquivo solto: não atrapalha a operação. */
+function apagarAssinaturas(paths) {
+  const lista = paths.filter(Boolean)
+  if (!lista.length) return
+  lista.forEach((p) => assinaturas.delete(p))
+  supabase.storage
+    .from(BUCKET)
+    .remove(lista)
+    .then(({ error }) => error && console.warn('Assinatura não apagada:', error))
+}
+
+/** Texto digitado → trecho literal para o ilike (% e _ não são curingas). */
+const literal = (s) => `%${s.replace(/[\\%_]/g, '\\$&')}%`
+
+let consultaLista = 0 // descarta respostas de buscas antigas
 
 export const useOperationsStore = defineStore('operations', {
   state: () => ({
-    items: load(),
-    seq: loadState(SEQ_KEY, 0),
+    lista: [], // operações carregadas para a tela inicial, da mais nova para a mais antiga
+    temMais: false,
+    contagens: { todas: 0, aguardando: 0, concluida: 0 },
+    carregando: false,
+    carregou: false,
+    erro: '',
   }),
 
-  getters: {
-    sorted: (state) => [...state.items].sort((a, b) => b.number - a.number),
-    counts: (state) => ({
-      todas: state.items.length,
-      aguardando: state.items.filter((o) => o.status === 'aguardando').length,
-      concluida: state.items.filter((o) => o.status === 'concluida').length,
-    }),
-  },
-
   actions: {
-    persist() {
-      saveState(STORAGE_KEY, this.items)
-      saveState(SEQ_KEY, this.seq)
-    },
+    /**
+     * Carrega a lista do banco. status: 'todas' | 'aguardando' | 'concluida'.
+     * busca: cliente ou protocolo ("R-0001", "D-0001", "0001" e "1" acham a mesma operação).
+     * mais: acrescenta a próxima página em vez de recomeçar.
+     */
+    async listar({ status = 'todas', busca = '', mais = false } = {}) {
+      const id = ++consultaLista
+      this.carregando = true
+      this.erro = ''
+      // Ao atualizar, mantém o tanto de páginas que já estava aberto.
+      const limite = mais ? POR_PAGINA : Math.min(1000, Math.max(POR_PAGINA, this.lista.length))
+      try {
+        let q = supabase.from('operacoes').select(CAMPOS).order('numero', { ascending: false }).limit(limite)
+        if (status !== 'todas') q = q.eq('status', status)
+        const texto = busca.trim()
+        if (texto) {
+          const numero = texto.replace(/^[rd]\s*-?\s*/i, '')
+          const nome = literal(texto)
+          if (/^\d{1,15}$/.test(numero)) {
+            const entreAspas = `"${nome.replace(/[\\"]/g, '\\$&')}"`
+            q = q.or(`numero.eq.${Number(numero)},cliente_nome.ilike.${entreAspas}`)
+          } else {
+            q = q.ilike('cliente_nome', nome)
+          }
+        }
+        if (mais && this.lista.length) q = q.lt('numero', this.lista.at(-1).number)
 
-    getByNumber(number) {
-      return this.items.find((o) => o.number === Number(number)) || null
-    },
-
-    /** Próximo número da sequência. Nunca repete, nem se uma operação for excluída. */
-    nextNumber() {
-      let n = Math.max(this.seq, 0, ...this.items.map((o) => o.number)) + 1
-      while (this.getByNumber(n)) n++
-      return n
-    },
-
-    /** Etapa 1: registra a retirada e gera o protocolo R. */
-    createPickup({ clientName, prontosoftId = null, address, at, lines, notes, signature }, by = '') {
-      const now = new Date().toISOString()
-      const number = this.nextNumber()
-      const op = {
-        number,
-        clientName: clientName.trim(),
-        prontosoftId: prontosoftId ?? null,
-        address: address.trim(),
-        pickup: {
-          at,
-          lines: buildLines(lines),
-          notes: notes.trim(),
-          signature: signature || null,
-          signedAt: signature ? now : null,
-          by,
-          issuedAt: now,
-          updatedAt: null,
-        },
-        delivery: null,
-        status: 'aguardando',
+        const contar = (s) => supabase.from('operacoes').select('numero', { count: 'exact', head: true }).eq('status', s)
+        const [{ data }, aguardando, concluida] = await Promise.all([
+          pedir(q),
+          pedir(contar('aguardando')),
+          pedir(contar('concluida')),
+        ])
+        if (id !== consultaLista) return
+        const novas = data.map(daOperacao)
+        this.lista = mais ? [...this.lista, ...novas] : novas
+        this.temMais = data.length === limite
+        this.contagens = {
+          todas: aguardando.count + concluida.count,
+          aguardando: aguardando.count,
+          concluida: concluida.count,
+        }
+        this.carregou = true
+      } catch (e) {
+        if (id === consultaLista) this.erro = traduzirErro(e).message
+      } finally {
+        if (id === consultaLista) this.carregando = false
       }
-      this.seq = number
-      this.items.push(op)
-      this.persist()
+    },
+
+    /** Busca uma operação no banco. null = não existe. */
+    async buscar(number) {
+      const { data } = await pedir(supabase.from('operacoes').select(CAMPOS).eq('numero', Number(number)).maybeSingle())
+      return data ? daOperacao(data) : null
+    },
+
+    /** Baixa as assinaturas da operação que ainda não estão em memória. Lança erro se alguma falhar. */
+    async garantirAssinaturas(op) {
+      await Promise.all(
+        [op.pickup, op.delivery].map(async (etapa) => {
+          if (etapa?.signaturePath && !etapa.signature) etapa.signature = await baixarAssinatura(etapa.signaturePath)
+        }),
+      )
       return op
+    },
+
+    /**
+     * Etapa 1: registra a retirada e devolve o número (protocolo R).
+     * incertas: tentativas anteriores deste formulário que caíram sem resposta. Uma delas pode ter
+     * sido gravada; nesse caso corrige a que existe em vez de registrar em dobro.
+     */
+    async createPickup(campos, incertas = []) {
+      for (const t of incertas) {
+        const number = await this.acharRetirada(t)
+        if (number != null) {
+          await this.updatePickup(number, campos)
+          return number
+        }
+      }
+      const { data: number } = await pedir(supabase.rpc('criar_retirada', await paramsRetirada(campos)))
+      enviada = null
+      return number
+    },
+
+    /** Procura uma retirada idêntica registrada por este usuário (ver createPickup). */
+    async acharRetirada({ clientName, at, lines, notes }) {
+      const { data } = await pedir(
+        supabase
+          .from('operacoes')
+          .select('numero, etapas!inner(tipo, data, linhas, observacao)')
+          .eq('criado_por', useAuthStore().user?.id)
+          .eq('cliente_nome', clientName.trim())
+          .eq('etapas.tipo', 'R')
+          .eq('etapas.data', at)
+          .order('numero', { ascending: false })
+          .limit(20),
+      )
+      const achada = data.find((o) => o.etapas.some((e) => e.observacao === notes.trim() && mesmasLinhas(e.linhas, lines)))
+      return achada?.numero ?? null
     },
 
     /** Corrige a retirada enquanto a entrega não foi registrada. O protocolo não muda. */
-    updatePickup(number, { clientName, prontosoftId = null, address, at, lines, notes, signature }) {
-      const op = this.getByNumber(number)
-      if (!op || op.status !== 'aguardando') return null
-      const p = op.pickup
-      op.clientName = clientName.trim()
-      op.prontosoftId = prontosoftId ?? null
-      op.address = address.trim()
-      if (signature !== p.signature) p.signedAt = signature ? new Date().toISOString() : null
-      Object.assign(p, {
-        at,
-        lines: buildLines(lines),
-        notes: notes.trim(),
-        signature: signature || null,
-        updatedAt: new Date().toISOString(),
-      })
-      this.persist()
-      return op
+    async updatePickup(number, campos, etapaAtual = null) {
+      const params = await paramsRetirada(campos, etapaAtual)
+      await pedir(supabase.rpc('editar_retirada', { p_numero: number, ...params }))
+      enviada = null
+      if (etapaAtual?.signaturePath !== params.p_assinatura_path) apagarAssinaturas([etapaAtual?.signaturePath])
     },
 
     /** Etapa 2: registra a entrega dos cilindros cheios (protocolo D) e conclui a operação. */
-    registerDelivery(number, { at, lines, notes, signature }, by = '') {
-      const op = this.getByNumber(number)
-      if (!op || op.status !== 'aguardando') return null
-      const now = new Date().toISOString()
-      op.delivery = {
-        at,
-        lines: buildLines(lines),
-        notes: notes.trim(),
-        signature: signature || null,
-        signedAt: signature ? now : null,
-        by,
-        issuedAt: now,
-        updatedAt: null,
+    async registerDelivery(number, { at, lines, notes, signature }) {
+      const p_assinatura_path = await enviarAssinatura(signature)
+      try {
+        await pedir(
+          supabase.rpc('registrar_entrega', {
+            p_numero: number,
+            p_data: at,
+            p_linhas: buildLines(lines),
+            p_observacao: notes.trim(),
+            p_assinatura_path,
+          }),
+        )
+      } catch (e) {
+        // "Já registrada" pode ser a nossa própria tentativa anterior, que gravou mas ficou sem resposta.
+        if (e.codigo !== '22023') throw e
+        const d = (await this.buscar(number))?.delivery
+        const nossa =
+          d && d.byId === useAuthStore().user?.id && d.at === at && d.notes === notes.trim() && mesmasLinhas(d.lines, lines)
+        if (!nossa) throw e
       }
-      op.status = 'concluida'
-      this.persist()
-      return op
+      enviada = null
     },
 
-    /** Exclui uma operação que ainda aguarda entrega. O número não volta a ser usado. */
-    remove(number) {
-      const i = this.items.findIndex((o) => o.number === Number(number))
-      if (i === -1 || this.items[i].status !== 'aguardando') return false
-      this.seq = Math.max(this.seq, this.items[i].number)
-      this.items.splice(i, 1)
-      this.persist()
-      return true
+    /** Exclui uma operação que ainda aguarda entrega (só admin). O número não volta a ser usado. */
+    async remove(number) {
+      const { data: arquivos } = await pedir(supabase.rpc('excluir_operacao', { p_numero: number }))
+      apagarAssinaturas(arquivos ?? [])
+    },
+
+    /** Ao sair: não deixa dados na memória para o próximo usuário do aparelho. */
+    limpar() {
+      consultaLista++
+      assinaturas.clear()
+      enviada = null
+      this.$reset()
     },
   },
 })
+
+/** Campos do formulário → parâmetros de criar_retirada/editar_retirada (envia a assinatura, se for nova). */
+async function paramsRetirada({ clientName, prontosoftId = null, address, at, lines, notes, signature }, etapaAtual = null) {
+  const mesma = Boolean(signature) && signature === etapaAtual?.signature
+  return {
+    p_cliente_nome: clientName.trim(),
+    p_prontosoft_id: prontosoftId ?? null,
+    p_endereco: address.trim(),
+    p_data: at,
+    p_linhas: buildLines(lines),
+    p_observacao: notes.trim(),
+    p_assinatura_path: mesma ? etapaAtual.signaturePath : await enviarAssinatura(signature),
+  }
+}
 
 // Atualiza a store sem recarregar a página durante o desenvolvimento.
 if (import.meta.hot) import.meta.hot.accept(acceptHMRUpdate(useOperationsStore, import.meta.hot))

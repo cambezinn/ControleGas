@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import { useOperationsStore, protocolR, protocolD, STATUS } from '@/stores/operations'
+import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 import { formatDateTime } from '@/utils/format'
 import { abrirComprovante } from '@/utils/pdf'
@@ -12,9 +13,38 @@ import LinesTable from '@/components/LinesTable.vue'
 const route = useRoute()
 const router = useRouter()
 const store = useOperationsStore()
+const auth = useAuthStore()
 const ui = useUiStore()
 
-const op = computed(() => store.getByNumber(route.params.numero))
+const op = ref(null)
+const carregando = ref(true)
+const erroCarga = ref('')
+const erroAssinatura = ref(false)
+const excluindo = ref(false)
+
+async function carregar() {
+  carregando.value = true
+  erroCarga.value = ''
+  try {
+    op.value = await store.buscar(route.params.numero)
+  } catch (e) {
+    erroCarga.value = e.message
+  } finally {
+    carregando.value = false
+  }
+  if (op.value) carregarAssinaturas()
+}
+
+async function carregarAssinaturas() {
+  erroAssinatura.value = false
+  try {
+    await store.garantirAssinaturas(op.value)
+  } catch {
+    erroAssinatura.value = true
+  }
+}
+carregar()
+
 const waiting = computed(() => op.value?.status === 'aguardando')
 const confirmDelete = ref(false)
 const printing = ref(null) // 'R' | 'D' enquanto gera
@@ -26,18 +56,26 @@ async function comprovante(kind) {
     await abrirComprovante(op.value, kind)
   } catch (e) {
     console.error(e)
-    ui.notify('Não foi possível gerar o PDF.', 'error')
+    ui.notify(e.rede ? e.message : 'Não foi possível gerar o PDF.', 'error')
   } finally {
     printing.value = null
   }
 }
 
-function excluir() {
+async function excluir() {
   const number = op.value.number
   confirmDelete.value = false
-  if (store.remove(number)) {
+  if (excluindo.value) return
+  excluindo.value = true
+  try {
+    await store.remove(number)
     ui.notify(`Operação ${protocolR(number)} excluída.`)
     router.replace({ name: 'operacoes' })
+  } catch (e) {
+    ui.notify(e.message, 'error')
+    if (!e.rede) carregar() // outro aparelho pode ter concluído ou excluído
+  } finally {
+    excluindo.value = false
   }
 }
 
@@ -75,7 +113,17 @@ const stages = computed(() => {
       <span>Operações</span>
     </RouterLink>
 
-    <div v-if="!op" class="card not-found">
+    <div v-if="carregando && !op" class="card not-found">
+      <p class="muted" role="status">Carregando operação…</p>
+    </div>
+
+    <div v-else-if="erroCarga" class="card not-found">
+      <h1>Não foi possível abrir</h1>
+      <p class="muted">{{ erroCarga }}</p>
+      <button type="button" class="btn btn-primary" @click="carregar">Tentar novamente</button>
+    </div>
+
+    <div v-else-if="!op" class="card not-found">
       <h1>Operação não encontrada</h1>
       <p class="muted">A operação nº {{ route.params.numero }} não existe ou foi removida.</p>
       <RouterLink :to="{ name: 'operacoes' }" class="btn btn-primary">Voltar para a lista</RouterLink>
@@ -145,6 +193,13 @@ const stages = computed(() => {
             <div class="block">
               <span class="label">Assinatura do cliente</span>
               <img v-if="s.data.signature" :src="s.data.signature" alt="Assinatura do cliente" class="signature" />
+              <template v-else-if="s.data.signaturePath">
+                <p v-if="!erroAssinatura" class="muted">Carregando assinatura…</p>
+                <p v-else class="muted">
+                  Não foi possível carregar a assinatura.
+                  <button type="button" class="btn btn-sm btn-ghost" @click="carregarAssinaturas">Tentar novamente</button>
+                </p>
+              </template>
               <p v-else class="muted">Não coletada no aparelho. O comprovante sai com a linha para assinar à mão.</p>
             </div>
 
@@ -157,8 +212,14 @@ const stages = computed(() => {
                 <RouterLink :to="{ name: 'retirada-editar', params: { numero: op.number } }" class="btn btn-ghost">
                   <AppIcon name="edit" /><span>Editar</span>
                 </RouterLink>
-                <button type="button" class="btn btn-danger-outline push" @click="confirmDelete = true">
-                  <AppIcon name="trash" /><span>Excluir</span>
+                <button
+                  v-if="auth.isAdmin"
+                  type="button"
+                  class="btn btn-danger-outline push"
+                  :disabled="excluindo"
+                  @click="confirmDelete = true"
+                >
+                  <AppIcon name="trash" /><span>{{ excluindo ? 'Excluindo…' : 'Excluir' }}</span>
                 </button>
               </template>
             </div>

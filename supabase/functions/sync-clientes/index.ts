@@ -12,8 +12,9 @@ const API = 'https://api.prontosoft.com.br/v2'
 const POR_PAGINA = 200 // máximo aceito pela ProntoSoft
 const MAX_PAGINAS = 200 // trava contra laço infinito (hoje são ~29 páginas)
 const TEMPO_POR_PAGINA_MS = 20_000
-// Menor que os 2 min em que clientes_iniciar_sync considera a sincronização "em andamento".
-const TEMPO_TOTAL_MS = 100_000
+// Conferido entre páginas: com a última (20 s), termina antes dos 2 min em que clientes_iniciar_sync
+// considera a sincronização "em andamento" e em que o cron desiste de esperar.
+const TEMPO_TOTAL_MS = 80_000
 
 type Linha = [id: number, razao: string, fantasia: string, cidade: string, uf: string]
 
